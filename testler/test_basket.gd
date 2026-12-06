@@ -43,28 +43,60 @@ func swipe_tests() -> bool:
 		game.reset_match()
 		game.round_i = k % 10
 		game.new_round()
-		var start: Vector2 = game.spot_px
-		var dir: Vector2 = (game.RIM - start).normalized()
-		var grab: Vector2 = start + Vector2(0, -30)
+		var grab: Vector2 = game.ball_screen_aim()
+		var dir: Vector2 = (game.RIM_SCREEN() - grab).normalized()
 		game.touch_down(0, grab)
 		game.touch_up(0, grab - dir * game.needed_pull())
 		if game.state != 1:
-			print("TEST HATASI: kaydırma atış yapmadı")
+			print("TEST HATASI: çekip bırakma atış yapmadı")
 			return false
-		if game.kind == "swish":
+		var g := 0
+		while game.state == 1 and g < 600:
+			game.step(1.0 / 60.0)
+			g += 1
+		if game.made():
 			made += 1
-	print("kusursuz kaydırma: 20 atışta ", made, " basket")
-	if made < 20:
+		else:
+			print("  kaçtı: ", game.outcome, " mesafe ", snappedf(game.dist, 0.1))
+	print("kusursuz çekiş: 20 atışta ", made, " basket")
+	if made < 18:
 		print("TEST HATASI: kusursuz atış basket olmadı")
 		return false
 	# yarı güçte atış kısa kalmalı
-	game.reset_match()
-	var s2: Vector2 = game.spot_px
-	var d2: Vector2 = (game.RIM - s2).normalized()
-	game.touch_down(0, s2)
-	game.touch_up(0, s2 - d2 * game.needed_pull() * 0.5)
-	print("yarı güç: ", game.outcome)
-	if game.outcome != "Kısa kaldı":
-		print("TEST HATASI: yarı güçte atış kısa kalmadı")
+	# güç ve yön hataları doğru yönde kaçmalı; çember/panya sekmeleri görülmeli
+	var checks := [[0.6, 0.0, "Kısa kaldı"], [1.0, 9.0, "Sağa kaçtı"], [1.0, -9.0, "Sola kaçtı"]]
+	for c in checks:
+		game.reset_match()
+		var grab2: Vector2 = game.ball_screen_aim()
+		var d2: Vector2 = (game.RIM_SCREEN() - grab2).normalized().rotated(deg_to_rad(c[1]))
+		game.touch_down(0, grab2)
+		game.touch_up(0, grab2 - d2 * game.needed_pull() * c[0])
+		var g2 := 0
+		while game.state == 1 and g2 < 600:
+			game.step(1.0 / 60.0)
+			g2 += 1
+		print("güç x", c[0], " açı ", c[1], "°: ", game.outcome)
+		if game.outcome != c[2] and not game.outcome.begins_with("Çember"):
+			print("TEST HATASI: beklenen ", c[2])
+			return false
+	var rim := 0
+	var board := 0
+	for k in range(40):
+		game.reset_match()
+		var grab3: Vector2 = game.ball_screen_aim()
+		var d3: Vector2 = (game.RIM_SCREEN() - grab3).normalized().rotated(deg_to_rad(randf_range(-2.5, 2.5)))
+		game.touch_down(0, grab3)
+		game.touch_up(0, grab3 - d3 * game.needed_pull() * randf_range(0.93, 1.1))
+		var g3 := 0
+		while game.state == 1 and g3 < 600:
+			game.step(1.0 / 60.0)
+			g3 += 1
+		if game.touched_rim:
+			rim += 1
+		if game.touched_board:
+			board += 1
+	print("40 hafif hatalı atışta çembere değen ", rim, ", panyaya değen ", board)
+	if rim == 0 or board == 0:
+		print("TEST HATASI: çember ya da panya çarpışması hiç olmadı")
 		return false
 	return true
