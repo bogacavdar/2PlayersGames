@@ -2,8 +2,9 @@ extends Node2D
 # Basket Atışı — iki oyuncu (ya da oyuncu ve bilgisayar) her turda sahanın
 # rastgele bir noktasından, AYNI yerden sırayla atış yapar. 10 tur sonunda
 # çok basket atan kazanır; eşitlikte uzatma turları.
-# Atış: topa dokunup potaya doğru kaydır. Yön nişanı, kaydırma uzunluğu
-# atışın gücüdür (uzak noktadan daha uzun kaydırmak gerekir).
+# Atış: topu tutup geriye (potanın tersine) çek ve bırak, sapan gibi.
+# Çekme yönü nişan, çekme uzunluğu güç. Çekerken topun izleyeceği yolun
+# ilk kısmı noktalarla gösterilir.
 
 const W := 720.0
 const H := 1280.0
@@ -148,7 +149,7 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag:
 		var d := event as InputEventScreenDrag
 		if d.index == swipe_touch:
-			swipe.append(d.position - position)
+			swipe[1] = d.position - position
 
 
 func touch_down(idx: int, p: Vector2) -> void:
@@ -158,35 +159,42 @@ func touch_down(idx: int, p: Vector2) -> void:
 	if pause_rect.has_point(p):
 		paused = true
 		return
-	if state == State.AIM and not cpu[shooter] and p.distance_to(spot_px) < 120.0 and swipe_touch == -1:
+	if state == State.AIM and not cpu[shooter] and p.distance_to(spot_px + Vector2(0, -BALL_R)) < 130.0 and swipe_touch == -1:
 		swipe_touch = idx
-		swipe = [p]
+		swipe = [p, p]
 
 
 func touch_up(idx: int, p: Vector2) -> void:
 	if idx != swipe_touch:
 		return
 	swipe_touch = -1
-	swipe.append(p)
 	var start: Vector2 = swipe[0]
-	var v := p - start
-	if v.length() < 60.0 or v.y > -30.0:
-		swipe.clear()
+	var u := start - p
+	swipe.clear()
+	if u.length() < 30.0 or u.y > -10.0:
 		return
-	shoot_from_swipe(start, p)
+	var e := pull_errors(u)
+	shoot(e.x, e.y)
 
 
-func needed_length() -> float:
-	return 150.0 + dist * 45.0
+const MAX_PULL := 400.0
 
 
-func shoot_from_swipe(start: Vector2, end: Vector2) -> void:
-	var v := end - start
+# Ne kadar çekmek gerekir (mesafeye göre)
+func needed_pull() -> float:
+	return 70.0 + dist * 32.0
+
+
+# Çekme vektörünü sapmaya çevir: x = sağ/sol (m), y = kısa/uzun (m)
+func pull_errors(u: Vector2) -> Vector2:
+	u = u.limit_length(MAX_PULL)
 	var ideal := (RIM - spot_px).angle()
-	var dth := angle_difference(ideal, v.angle())
-	var l := sin(dth) * dist * 0.55
-	var dp := (v.length() / needed_length() - 1.0) * 2.2
-	shoot(l, dp)
+	var dth := angle_difference(ideal, u.angle())
+	return Vector2(sin(dth) * dist * 0.55, (u.length() / needed_pull() - 1.0) * 2.2)
+
+
+func end_point(l: float, dp: float) -> Vector2:
+	return RIM + Vector2(clampf(l / 0.23, -6.0, 6.0) * RIM_RX, clampf(-dp * 55.0, -140.0, 260.0))
 
 
 func tap_menu(p: Vector2) -> void:
@@ -251,11 +259,10 @@ func shoot(l: float, dp: float) -> void:
 			else:
 				outcome = "Sağa kaçtı" if lat > 0.0 else "Sola kaçtı"
 	flight_time = 0.75 + dist * 0.05
-	arc_h = 240.0 + dist * 32.0
-	var dy := -depth * 55.0
+	arc_h = 170.0 + dist * 22.0
+	end_px = end_point(lat, depth)
 	if kind == "board_in" or kind == "board_out":
-		dy = -(BOARD.end.y - RIM.y) - 30.0
-	end_px = RIM + Vector2(clampf(lat / 0.23, -6.0, 6.0) * RIM_RX, clampf(dy, -140.0, 260.0))
+		end_px.y = RIM.y - (RIM.y - BOARD.position.y) * 0.5
 	t = 0.0
 	state = State.FLIGHT
 
@@ -397,8 +404,8 @@ func _draw() -> void:
 	draw_net()
 	draw_ellipse_arc(RIM, RIM_RX, RIM_RY, 0.0, PI, Color("ff6a1a"), 4.0)
 
-	if swipe.size() > 1:
-		draw_polyline(PackedVector2Array(swipe), Color(1, 1, 1, 0.55), 5.0)
+	if swipe.size() == 2 and state == State.AIM:
+		draw_aim_guide()
 
 	draw_hud()
 	if state == State.RESULT:
@@ -409,6 +416,31 @@ func _draw() -> void:
 		overlay("%s kazandı!" % pname(winner), "%d - %d basket" % [baskets(0), baskets(1)], ["Rövanş", "Menü"])
 	elif paused:
 		overlay("Duraklatıldı", "", pause_items)
+
+
+# Çekerken: lastik çizgisi, güç göstergesi ve topun yolunun ilk %65'i
+func draw_aim_guide() -> void:
+	var start: Vector2 = swipe[0]
+	var u: Vector2 = (start - swipe[1]).limit_length(MAX_PULL)
+	var ball0 := spot_px + Vector2(0, -BALL_R - 6)
+	draw_line(ball0, ball0 - u * 0.5, Color(1, 1, 1, 0.6), 4.0)
+	if u.length() < 30.0 or u.y > -10.0:
+		return
+	var e := pull_errors(u)
+	var endp := end_point(e.x, e.y)
+	var arc := 170.0 + dist * 22.0
+	for k in range(1, 17):
+		var tt := k / 22.0
+		var p := ball0.lerp(endp, tt)
+		p.y -= arc * 4.0 * tt * (1.0 - tt)
+		draw_circle(p, lerpf(7.0, 3.0, tt), Color(1, 1, 1, lerpf(0.9, 0.25, tt)), true, -1.0, true)
+	# güç çubuğu (topun yanında)
+	var ratio := u.length() / MAX_PULL
+	var bar := Rect2(spot_px.x + 58, spot_px.y - 150, 18, 140)
+	draw_rect(bar, Color(0, 0, 0, 0.45))
+	draw_rect(Rect2(bar.position.x, bar.end.y - bar.size.y * ratio, bar.size.x, bar.size.y * ratio), Color("3ddc84").lerp(Color("ff4d4d"), ratio))
+	draw_rect(bar, Color(1, 1, 1, 0.6), false, 2.0)
+	draw_string(font, Vector2(bar.position.x - 20, bar.position.y - 8), "%d%%" % int(ratio * 100), HORIZONTAL_ALIGNMENT_CENTER, 58, 16, Color.WHITE)
 
 
 func draw_ellipse_arc(c: Vector2, rx: float, ry: float, a0: float, a1: float, color: Color, width: float) -> void:
@@ -475,7 +507,7 @@ func draw_hud() -> void:
 	if state == State.AIM or state == State.FLIGHT:
 		draw_rect(Rect2(-2000, 1170, W + 4000, 2000), Color(0, 0, 0, 0.4))
 		draw_string(font, Vector2(0, 1206), "Atış: %s" % pname(shooter), HORIZONTAL_ALIGNMENT_CENTER, W, 24, colors[shooter].lightened(0.3))
-		var hint := "Topa dokun, potaya doğru kaydır. Uzaktan daha uzun kaydır."
+		var hint := "Topu tut, geriye çek ve bırak. Noktalar topun yolunu gösterir."
 		if cpu[shooter]:
 			hint = "Bilgisayar atıyor..."
 		draw_string(font, Vector2(0, 1242), hint, HORIZONTAL_ALIGNMENT_CENTER, W, 17, Color(1, 1, 1, 0.75))

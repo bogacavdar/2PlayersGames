@@ -11,7 +11,7 @@ const RT := 684.0        # masa sağ kenarı
 const TOP := 60.0
 const BOT := 1220.0
 const MID := (TOP + BOT) / 2.0
-const GOAL_W := 230.0
+const GOAL_W := 310.0
 const PUCK_R := 30.0
 const MALLET_R := 48.0
 const MAX_PUCK := 2600.0
@@ -324,7 +324,7 @@ func cpu_target(i: int, _delta: float) -> Vector2:
 			return pred + attack_dir * 40.0
 		return behind
 	# Disk rakip yarıdaysa kaleyi savun.
-	var x := lerpf(W / 2.0, pred.x, 0.55)
+	var x := lerpf(W / 2.0, pred.x, [0.35, 0.45, 0.55, 0.65][difficulty])
 	return Vector2(x, home.y)
 
 
@@ -339,21 +339,21 @@ func _draw() -> void:
 	draw_texture(table_tex, Vector2.ZERO)
 
 	# disk
-	draw_circle(puck + Vector2(4, 7), PUCK_R, Color(0, 0, 0, 0.22))
-	draw_circle(puck, PUCK_R, Color("1a1a1a"))
-	draw_arc(puck, PUCK_R - 7, 0, TAU, 32, Color("3a3a3a"), 3.0)
-	draw_arc(puck, PUCK_R - 1.5, PI * 1.05, PI * 1.6, 16, Color(1, 1, 1, 0.35), 2.0)
+	draw_circle(puck + Vector2(2, 3), PUCK_R, Color(0, 0, 0, 0.12), true, -1.0, true)
+	draw_circle(puck, PUCK_R, Color("1a1a1a"), true, -1.0, true)
+	draw_arc(puck, PUCK_R - 7, 0, TAU, 48, Color("3a3a3a"), 3.0, true)
+	draw_arc(puck, PUCK_R - 1.5, PI * 1.05, PI * 1.6, 16, Color(1, 1, 1, 0.35), 2.0, true)
 
 	# tokmaklar
 	var cols := [Color("e03131"), Color("1f6feb")]
 	for i in range(2):
 		var m: Vector2 = mallets[i]
-		draw_circle(m + Vector2(5, 8), MALLET_R, Color(0, 0, 0, 0.22))
-		draw_circle(m, MALLET_R, cols[i])
-		draw_texture_rect(shade_tex, Rect2(m - Vector2(MALLET_R, MALLET_R), Vector2(MALLET_R, MALLET_R) * 2.0), false)
-		draw_circle(m, MALLET_R * 0.55, cols[i].darkened(0.3))
-		draw_circle(m, MALLET_R * 0.42, cols[i].lightened(0.05))
-		draw_texture_rect(shade_tex, Rect2(m - Vector2(MALLET_R, MALLET_R) * 0.42, Vector2(MALLET_R, MALLET_R) * 0.84), false)
+		draw_circle(m + Vector2(2, 3), MALLET_R, Color(0, 0, 0, 0.12), true, -1.0, true)
+		draw_circle(m, MALLET_R, cols[i], true, -1.0, true)
+		draw_texture_rect(shade_tex, Rect2(m - Vector2(MALLET_R, MALLET_R), Vector2(MALLET_R, MALLET_R) * 2.0), false, Color(1, 1, 1, 0.45))
+		draw_arc(m, MALLET_R - 1.0, 0, TAU, 64, cols[i].lightened(0.35), 2.0, true)
+		draw_circle(m, MALLET_R * 0.5, cols[i].darkened(0.25), true, -1.0, true)
+		draw_circle(m, MALLET_R * 0.38, cols[i].lightened(0.1), true, -1.0, true)
 
 	# skorlar: alttaki oyuncu düz, üstteki ters okur
 	draw_score(0, Vector2(120, MID + 70), 0.0)

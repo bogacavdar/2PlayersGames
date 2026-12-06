@@ -45,10 +45,9 @@ func swipe_tests() -> bool:
 		game.new_round()
 		var start: Vector2 = game.spot_px
 		var dir: Vector2 = (game.RIM - start).normalized()
-		game.touch_down(0, start)
-		var end: Vector2 = start + dir * game.needed_length()
-		game.swipe.append(start.lerp(end, 0.5))
-		game.touch_up(0, end)
+		var grab: Vector2 = start + Vector2(0, -30)
+		game.touch_down(0, grab)
+		game.touch_up(0, grab - dir * game.needed_pull())
 		if game.state != 1:
 			print("TEST HATASI: kaydırma atış yapmadı")
 			return false
@@ -63,7 +62,7 @@ func swipe_tests() -> bool:
 	var s2: Vector2 = game.spot_px
 	var d2: Vector2 = (game.RIM - s2).normalized()
 	game.touch_down(0, s2)
-	game.touch_up(0, s2 + d2 * game.needed_length() * 0.5)
+	game.touch_up(0, s2 - d2 * game.needed_pull() * 0.5)
 	print("yarı güç: ", game.outcome)
 	if game.outcome != "Kısa kaldı":
 		print("TEST HATASI: yarı güçte atış kısa kalmadı")

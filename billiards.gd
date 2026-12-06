@@ -38,12 +38,21 @@ const FOOT_Y := Y0 + 225.0
 enum State { AIM, MOVING, OVER }
 
 var colors: Array = [
-	Color("f4f1e8"), Color("f5c518"), Color("1f4fd6"), Color("d62828"),
-	Color("6a2c91"), Color("f77f00"), Color("1b8a3a"), Color("7a1f1f"), Color("111111"),
+	Color("f7f5ee"), Color("ffcc00"), Color("1e5bff"), Color("ef2b2b"),
+	Color("8e3ad6"), Color("ff7a00"), Color("14b04a"), Color("8a2a14"), Color("111111"),
 ]
 # Alt kontrol paneli: vuruş noktası (falso), istaka eğimi, görünüm düğmesi
+# Ekran düzeni: üstte ince oyuncu çubuğu, altta kontrol paneli, arada masa
+# ekrana sığacak en büyük boyutta (uzun telefonlarda daha büyük).
+var layout_h := 1280.0
+var hud_h := 104.0
+var panel_y := 1128.0
+var base_xf := Transform2D.IDENTITY
 var spin_center := Vector2(84, 1196)
-var spin_r := 50.0
+var power_rect := Rect2(140, 1120, 380, 50)
+var fine_l_rect := Rect2(540, 1200, 82, 60)
+var fine_r_rect := Rect2(628, 1200, 82, 60)
+var spin_r := 46.0
 var elev_rect := Rect2(176, 1196, 300, 20)
 var view_rect := Rect2(520, 1150, 182, 104)
 var spin := Vector2.ZERO        # x: sağ/sol falso, y: ekranda aşağı = alttan vuruş
@@ -53,13 +62,19 @@ var view_t := 0.0
 var xf := Transform2D.IDENTITY
 var pull_d0 := 0.0
 var last_x := 0.0
+var last_p := Vector2.ZERO
+var press_p := Vector2.ZERO
+var aim_moved := false
+const AIM_FINE := 0.0008           # parmak pikseli başına radyan (≈0,05°)
+const FINE_STEP := 0.00087         # ◀ ▶ bir dokunuş = 0,05°
+var fine_hold := 0.0
 var shot_dir := Vector2.UP
 var follow_pending := 0.0
 var side_pending := 0.0
 var masse_acc := 0.0
 var restart_rect := Rect2(150, 690, 420, 90)
 var over_menu_rect := Rect2(150, 800, 420, 90)
-var pause_rect := Rect2(626, 18, 74, 100)
+var pause_rect := Rect2(648, 8, 64, 64)
 var pause_items := ["Devam Et", "Yeni Oyun", "Ana Menü"]
 var paused := false
 var font: Font
@@ -248,7 +263,22 @@ func pause_item_rect(i: int) -> Rect2:
 
 # Telefonun en-boy oranı farklıysa oyun alanı ekranın ortasında durur.
 func center_on_screen() -> void:
-	position = ((get_viewport_rect().size - Vector2(W, H)) / 2.0).floor()
+	var vs := get_viewport_rect().size
+	position = Vector2(floorf((vs.x - W) / 2.0), 0.0)
+	layout_h = maxf(vs.y, 900.0)
+	panel_y = layout_h - 196.0
+	spin_center = Vector2(72, panel_y + 82)
+	power_rect = Rect2(140, panel_y + 40, 380, 50)
+	elev_rect = Rect2(140, panel_y + 136, 380, 16)
+	view_rect = Rect2(540, panel_y + 18, 170, 52)
+	fine_l_rect = Rect2(540, panel_y + 82, 82, 60)
+	fine_r_rect = Rect2(628, panel_y + 82, 82, 60)
+	# masa (kenarlarıyla) taban çizimde x 99..621, y 154..1126
+	var top := hud_h + 4.0
+	var bottom := panel_y - 6.0
+	var sc := minf((W - 8.0) / 522.0, (bottom - top) / 972.0)
+	var center := Vector2(W / 2.0, (top + bottom) / 2.0)
+	base_xf = Transform2D.IDENTITY.translated(-Vector2(360, 640)).scaled(Vector2(sc, sc)).translated(center)
 
 
 func pname(i: int) -> String:
@@ -285,13 +315,18 @@ func find_ball(n: int) -> Ball:
 # ---------------------------------------------------------------- fizik
 
 func _process(delta: float) -> void:
+	if dragging == "fine_l" or dragging == "fine_r":
+		fine_hold += delta
+		if fine_hold > 0.35:
+			# basılı tutunca yavaşça, sonra biraz hızlanarak döner
+			var rate := 0.6 if fine_hold < 1.5 else 2.5   # derece/saniye
+			aim_dir = aim_dir.rotated(deg_to_rad(rate) * delta * (-1.0 if dragging == "fine_l" else 1.0))
 	var target := 1.0 if (view_aim and state == State.AIM and not paused) else 0.0
 	view_t = move_toward(view_t, target, delta * 3.0)
 	var e_t := smoothstep(0.0, 1.0, view_t)
-	var rot := lerp_angle(0.0, -PI / 2.0 - aim_dir.angle(), e_t)
-	var z := lerpf(1.0, 1.3, e_t)
-	var anchor := cue.pos.lerp(Vector2(W / 2.0, 880), e_t)
-	xf = Transform2D.IDENTITY.translated(-cue.pos).rotated(rot).scaled(Vector2(z, z)).translated(anchor)
+	var sc := base_xf.get_scale().x
+	var aim_xf := Transform2D.IDENTITY.translated(-cue.pos).rotated(-PI / 2.0 - aim_dir.angle()).scaled(Vector2(sc, sc) * 1.25).translated(Vector2(W / 2.0, panel_y - 240.0))
+	xf = base_xf if e_t <= 0.0 else base_xf.interpolate_with(aim_xf, e_t)
 	queue_redraw()
 
 
@@ -722,6 +757,15 @@ func press(p: Vector2) -> void:
 		return
 	if state != State.AIM or cpu[current]:
 		return
+	if fine_l_rect.has_point(p) or fine_r_rect.has_point(p):
+		dragging = "fine_l" if fine_l_rect.has_point(p) else "fine_r"
+		aim_dir = aim_dir.rotated(FINE_STEP * (-1.0 if dragging == "fine_l" else 1.0))
+		fine_hold = 0.0
+		return
+	if power_rect.grow(16).has_point(p):
+		dragging = "power"
+		drag(p)
+		return
 	if p.distance_to(spin_center) < spin_r + 18.0:
 		dragging = "spin"
 		drag(p)
@@ -730,7 +774,7 @@ func press(p: Vector2) -> void:
 		dragging = "elev"
 		drag(p)
 		return
-	if p.y > 1130.0 or p.y < 125.0:
+	if p.y > panel_y or p.y < hud_h:
 		return
 	var w := xf.affine_inverse() * p
 	var v := w - cue.pos
@@ -738,23 +782,27 @@ func press(p: Vector2) -> void:
 	var lateral := absf(v.cross(aim_dir))
 	if ball_in_hand and v.length() < R * 2.8:
 		dragging = "cue"
-	elif behind > R and behind < 440.0 and lateral < 40.0:
-		# İstakayı tutup geri çekmek: ne kadar çekilirse vuruş o kadar sert.
-		dragging = "pull"
-		pull_d0 = behind
-		power = 0.0
+	elif behind > R and behind < 460.0 and lateral < 46.0:
+		# İstakayı arka tarafından tutup çevirmek: istaka parmağı izler,
+		# nişan istakanın baktığı yöndür; parmak çizgiyi kapatmaz.
+		dragging = "steer"
 	else:
+		# Nişan: parmak kaydıkça nişan yavaşça döner (parmak çizgiyi kapatmaz).
+		# Kaydırmadan tek dokunuş, nişanı kabaca o noktaya çevirir.
 		dragging = "aim"
-		last_x = p.x
-		if view_t < 0.5:
-			drag(p)
+		last_p = p
+		press_p = p
+		aim_moved = false
 
 
 func drag(p: Vector2) -> void:
 	var w := xf.affine_inverse() * p
-	if dragging == "pull":
-		var behind := -(w - cue.pos).dot(aim_dir)
-		power = clampf((behind - pull_d0) / 230.0, 0.0, 1.0)
+	if dragging == "power":
+		power = clampf((p.x - power_rect.position.x) / power_rect.size.x, 0.0, 1.0)
+	elif dragging == "steer":
+		var d := cue.pos - w
+		if d.length() > R * 2.5:
+			aim_dir = d.normalized()
 	elif dragging == "spin":
 		var o := (p - spin_center) / (spin_r * 0.8)
 		spin = o.limit_length(1.0)
@@ -763,14 +811,18 @@ func drag(p: Vector2) -> void:
 	elif dragging == "elev":
 		elev = clampf((p.x - elev_rect.position.x) / elev_rect.size.x, 0.0, 1.0) * 85.0
 	elif dragging == "aim":
-		if view_t >= 0.5:
-			# Vuruş hizası görünümünde yatay kaydırma nişanı hassas çevirir.
-			aim_dir = aim_dir.rotated((p.x - last_x) * 0.0035)
-			last_x = p.x
-		else:
-			var d := w - cue.pos
-			if d.length() > 6.0:
-				aim_dir = d.normalized()
+		if p.distance_to(press_p) > 10.0:
+			aim_moved = true
+		if aim_moved:
+			var delta := p - last_p
+			if view_t >= 0.5:
+				# Vuruş hizası görünümünde nişan hep yukarı bakar: sağa-sola kaydır.
+				aim_dir = aim_dir.rotated(delta.x * AIM_FINE)
+			else:
+				# Tepeden görünümde nişana dik yönde kaydırmak nişanı döndürür.
+				var perp := Vector2(-aim_dir.y, aim_dir.x)
+				aim_dir = aim_dir.rotated(delta.dot(perp) * AIM_FINE)
+		last_p = p
 	elif dragging == "cue":
 		var miny := HEAD_Y + R if is_break else Y0 + R
 		var q := Vector2(clampf(w.x, X0 + R, X1 - R), clampf(w.y, miny, Y1 - R))
@@ -779,13 +831,17 @@ func drag(p: Vector2) -> void:
 
 
 func release() -> void:
-	if dragging == "pull":
+	if dragging == "power":
 		if power > 0.04:
 			shoot()
 		else:
 			power = 0.0
 	elif dragging == "cue":
 		save_game()
+	elif dragging == "aim" and not aim_moved and view_t < 0.5:
+		var d := xf.affine_inverse() * press_p - cue.pos
+		if d.length() > 6.0:
+			aim_dir = d.normalized()
 	dragging = ""
 
 
@@ -816,7 +872,7 @@ func _draw() -> void:
 
 
 func draw_pause() -> void:
-	draw_rect(Rect2(0, 0, W, H), Color(0, 0, 0, 0.7))
+	draw_rect(Rect2(-2000, -2000, W + 4000, 6000), Color(0, 0, 0, 0.7))
 	draw_string(font, Vector2(0, 450), "Duraklatıldı", HORIZONTAL_ALIGNMENT_CENTER, W, 48, Color("f5c518"))
 	for i in range(pause_items.size()):
 		var r := pause_item_rect(i)
@@ -833,17 +889,17 @@ func draw_table() -> void:
 
 
 func draw_ball(p: Vector2, n: int, r: float) -> void:
-	draw_circle(p + Vector2(r * 0.15, r * 0.22), r, Color(0, 0, 0, 0.35))
+	draw_circle(p + Vector2(r * 0.12, r * 0.16), r, Color(0, 0, 0, 0.28), true, -1.0, true)
 	if n <= 8:
-		draw_circle(p, r, colors[n])
+		draw_circle(p, r, colors[n], true, -1.0, true)
 	else:
-		draw_circle(p, r, colors[0])
+		draw_circle(p, r, colors[0], true, -1.0, true)
 		draw_colored_polygon(stripe_poly(p, r), colors[n - 8])
 	if n > 0:
-		draw_circle(p, r * 0.5, Color.WHITE)
-		var fs := int(r * 0.72)
-		draw_string(font, Vector2(p.x - r * 0.5, p.y + fs * 0.36), str(n), HORIZONTAL_ALIGNMENT_CENTER, r, fs, Color.BLACK)
-	draw_texture_rect(shade_tex, Rect2(p - Vector2(r, r), Vector2(r, r) * 2.0), false)
+		draw_circle(p, r * 0.56, Color.WHITE, true, -1.0, true)
+		var fs := int(r * 0.92)
+		draw_string(font, Vector2(p.x - r, p.y + fs * 0.36), str(n), HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, fs, Color.BLACK)
+	draw_texture_rect(shade_tex, Rect2(p - Vector2(r, r), Vector2(r, r) * 2.0), false, Color(1, 1, 1, 0.6))
 
 
 func stripe_poly(p: Vector2, r: float) -> PackedVector2Array:
@@ -887,14 +943,39 @@ func draw_aim() -> void:
 		tw = minf(tw, (Y0 + R - o.y) / d.y)
 	var t_end := minf(best, tw)
 	var end := o + d * t_end
-	var col := Color(1, 1, 1, 0.75)
+	var col := Color(1, 1, 1, 0.9)
 	if target != null and t_end == best and not legal_target(target.num):
-		col = Color(1, 0.35, 0.35, 0.85)
-	draw_line(o, end, col, 2.0)
+		col = Color(1, 0.35, 0.35, 0.95)
+	var outline := Color(0, 0, 0, 0.45)
+	draw_line(o, end, outline, 5.0)
+	draw_line(o, end, col, 2.5)
+	draw_arc(end, R, 0, TAU, 28, outline, 4.0)
 	draw_arc(end, R, 0, TAU, 28, col, 2.0)
 	if target != null and t_end == best:
+		# hedef top: çarpınca gideceği yol, banda kadar
 		var dir := (target.pos - end).normalized()
-		draw_line(target.pos, target.pos + dir * 80.0, Color(1, 1, 0.6, 0.85), 2.0)
+		var tgt_end := target.pos + dir * ray_to_rail(target.pos, dir)
+		draw_line(target.pos, tgt_end, outline, 5.0)
+		draw_line(target.pos, tgt_end, Color("ffd43b"), 2.5)
+		# beyaz top: çarpmadan sonra teğet yönde gider (kısa gösterilir)
+		var tang := d - dir * d.dot(dir)
+		if tang.length() > 0.05:
+			var td := tang.normalized()
+			var cl := minf(ray_to_rail(end, td), 160.0 * tang.length() + 30.0)
+			draw_line(end, end + td * cl, Color(1, 1, 1, 0.45), 2.0)
+
+
+func ray_to_rail(o: Vector2, d: Vector2) -> float:
+	var tw := 2000.0
+	if d.x > 0.0001:
+		tw = minf(tw, (X1 - R - o.x) / d.x)
+	elif d.x < -0.0001:
+		tw = minf(tw, (X0 + R - o.x) / d.x)
+	if d.y > 0.0001:
+		tw = minf(tw, (Y1 - R - o.y) / d.y)
+	elif d.y < -0.0001:
+		tw = minf(tw, (Y0 + R - o.y) / d.y)
+	return maxf(tw, 0.0)
 
 
 func draw_cue_stick() -> void:
@@ -921,21 +1002,21 @@ func draw_cue_stick() -> void:
 
 
 func draw_hud() -> void:
-	draw_rect(Rect2(-2000, -2000, W + 4000, 2152), Color("0b1510"))
+	draw_rect(Rect2(-2000, -2000, W + 4000, 2000 + hud_h), Color("0b1510"))
 	for i in range(2):
-		var rect := Rect2(20 + i * 306, 18, 294, 100)
+		var rect := Rect2(8 + i * 318, 8, 310, 64)
 		var active := i == current and state != State.OVER
 		draw_rect(rect, Color(1, 1, 1, 0.10 if active else 0.04))
 		if active:
-			draw_rect(rect, Color("f5c518"), false, 3.0)
-		draw_string(font, rect.position + Vector2(14, 34), pname(i), HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color.WHITE)
+			draw_rect(rect, Color("f5c518"), false, 2.0)
+		draw_string(font, rect.position + Vector2(10, 22), pname(i), HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color.WHITE)
 		var g: int = groups[i]
 		var label := "Açık masa"
 		if g == 1:
 			label = "Düz (1-7)"
 		elif g == 2:
 			label = "Parçalı (9-15)"
-		draw_string(font, rect.position + Vector2(140, 32), label, HORIZONTAL_ALIGNMENT_RIGHT, 140, 17, Color(1, 1, 1, 0.75))
+		draw_string(font, rect.position + Vector2(150, 21), label, HORIZONTAL_ALIGNMENT_RIGHT, 150, 13, Color(1, 1, 1, 0.7))
 		if g != 0:
 			var left: Array = []
 			for b in balls:
@@ -944,58 +1025,76 @@ func draw_hud() -> void:
 					left.append(bb.num)
 			left.sort()
 			if left.is_empty():
-				draw_ball(rect.position + Vector2(26, 72), 8, 11)
-				draw_string(font, rect.position + Vector2(44, 79), "Sıra 8 numarada", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
+				draw_ball(rect.position + Vector2(20, 45), 8, 9)
+				draw_string(font, rect.position + Vector2(36, 51), "Sıra 8 numarada", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
 			else:
 				for k in range(left.size()):
-					draw_ball(rect.position + Vector2(24 + k * 26, 72), left[k], 11)
+					draw_ball(rect.position + Vector2(20 + k * 21, 45), left[k], 9)
 	draw_rect(pause_rect, Color(1, 1, 1, 0.06))
 	draw_rect(pause_rect, Color(1, 1, 1, 0.35), false, 2.0)
 	var c := pause_rect.get_center()
-	draw_rect(Rect2(c.x - 13, c.y - 18, 9, 36), Color.WHITE)
-	draw_rect(Rect2(c.x + 4, c.y - 18, 9, 36), Color.WHITE)
-	var msg_col := Color("ffd166")
-	draw_string(font, Vector2(0, 150), message, HORIZONTAL_ALIGNMENT_CENTER, W, 20, msg_col)
+	draw_rect(Rect2(c.x - 11, c.y - 15, 8, 30), Color.WHITE)
+	draw_rect(Rect2(c.x + 3, c.y - 15, 8, 30), Color.WHITE)
+	draw_string(font, Vector2(0, hud_h - 12), message, HORIZONTAL_ALIGNMENT_CENTER, W, 16, Color("ffd166"))
 
 
 func draw_controls() -> void:
 	# Alt panel (kamera dönünce masanın üstünü örter)
-	draw_rect(Rect2(-2000, 1128, W + 4000, 2000), Color("0b1510"))
-	draw_line(Vector2(-2000, 1128), Vector2(W + 2000, 1128), Color(1, 1, 1, 0.12), 2.0)
+	draw_rect(Rect2(-2000, panel_y, W + 4000, 2000), Color("0b1510"))
+	draw_line(Vector2(-2000, panel_y), Vector2(W + 2000, panel_y), Color(1, 1, 1, 0.12), 2.0)
 
 	# Vuruş noktası: beyaz topun neresine vurulacağı
-	draw_circle(spin_center, spin_r, Color("f4f1e8"))
-	draw_arc(spin_center, spin_r, 0, TAU, 48, Color(0, 0, 0, 0.4), 2.0)
+	draw_circle(spin_center, spin_r, Color("f4f1e8"), true, -1.0, true)
+	draw_arc(spin_center, spin_r, 0, TAU, 48, Color(0, 0, 0, 0.4), 2.0, true)
 	draw_line(spin_center - Vector2(spin_r, 0), spin_center + Vector2(spin_r, 0), Color(0, 0, 0, 0.18), 1.0)
 	draw_line(spin_center - Vector2(0, spin_r), spin_center + Vector2(0, spin_r), Color(0, 0, 0, 0.18), 1.0)
-	draw_circle(spin_center + spin * spin_r * 0.8, 9, Color("e03131"))
+	draw_circle(spin_center + spin * spin_r * 0.8, 8, Color("e03131"), true, -1.0, true)
+	draw_string(font, Vector2(spin_center.x - 60, panel_y + 146), "Falso", HORIZONTAL_ALIGNMENT_CENTER, 120, 14, Color(1, 1, 1, 0.6))
+
+	# Güç çubuğu: sağa kaydır, bırakınca vurur
+	draw_string(font, Vector2(power_rect.position.x, panel_y + 30), "GÜÇ: %d%%" % int(power * 100), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
+	draw_string(font, Vector2(power_rect.position.x, panel_y + 30), "sağa kaydır, bırak = vuruş", HORIZONTAL_ALIGNMENT_RIGHT, power_rect.size.x, 14, Color(1, 1, 1, 0.55))
+	draw_rect(power_rect, Color(1, 1, 1, 0.1))
+	if power > 0.0:
+		draw_rect(Rect2(power_rect.position, Vector2(power_rect.size.x * power, power_rect.size.y)), Color("3ddc84").lerp(Color("ff4d4d"), power))
+	for k in range(1, 10):
+		var tx := power_rect.position.x + power_rect.size.x * k / 10.0
+		draw_line(Vector2(tx, power_rect.end.y - 10), Vector2(tx, power_rect.end.y), Color(1, 1, 1, 0.35), 1.0)
+	draw_rect(power_rect, Color(1, 1, 1, 0.5), false, 2.0)
 
 	# İstaka eğimi
-	draw_string(font, Vector2(elev_rect.position.x, 1168), "İstaka eğimi: %d°" % int(round(elev)), HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color.WHITE)
+	draw_string(font, Vector2(elev_rect.position.x, panel_y + 126), "İstaka eğimi: %d°" % int(round(elev)), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.85))
+	var tip := "Düz" if elev < 15 else ("Masse" if elev < 70 else "Pike")
+	draw_string(font, Vector2(elev_rect.position.x, panel_y + 126), tip, HORIZONTAL_ALIGNMENT_RIGHT, elev_rect.size.x, 14, Color(1, 1, 1, 0.6))
 	draw_rect(elev_rect, Color(1, 1, 1, 0.15))
 	draw_rect(Rect2(elev_rect.position, Vector2(elev_rect.size.x * elev / 85.0, elev_rect.size.y)), Color("f5c518"))
 	var kx := elev_rect.position.x + elev_rect.size.x * elev / 85.0
-	draw_circle(Vector2(kx, elev_rect.get_center().y), 15, Color.WHITE)
-	var tip := "Düz" if elev < 15 else ("Masse" if elev < 70 else "Pike")
-	draw_string(font, Vector2(elev_rect.position.x, 1248), tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 1, 1, 0.6))
-	draw_string(font, Vector2(elev_rect.position.x, 1248), "Güç: %d%%" % int(power * 100), HORIZONTAL_ALIGNMENT_RIGHT, elev_rect.size.x, 16, Color(1, 1, 1, 0.6))
+	draw_circle(Vector2(kx, elev_rect.get_center().y), 12, Color.WHITE, true, -1.0, true)
 
 	# Görünüm düğmesi
 	draw_rect(view_rect, Color(1, 1, 1, 0.08))
 	draw_rect(view_rect, Color(1, 1, 1, 0.4), false, 2.0)
-	draw_string(font, Vector2(view_rect.position.x, view_rect.position.y + 40), "Görünüm", HORIZONTAL_ALIGNMENT_CENTER, view_rect.size.x, 20, Color(1, 1, 1, 0.7))
-	draw_string(font, Vector2(view_rect.position.x, view_rect.position.y + 74), "Vuruş hizası" if view_aim else "Tepeden", HORIZONTAL_ALIGNMENT_CENTER, view_rect.size.x, 22, Color("f5c518"))
+	draw_string(font, Vector2(view_rect.position.x, view_rect.position.y + 33), "Vuruş hizası" if view_aim else "Tepeden görünüm", HORIZONTAL_ALIGNMENT_CENTER, view_rect.size.x, 17, Color("f5c518"))
+	for side in [0, 1]:
+		var r: Rect2 = fine_l_rect if side == 0 else fine_r_rect
+		var on := dragging == ("fine_l" if side == 0 else "fine_r")
+		draw_rect(r, Color(1, 1, 1, 0.22 if on else 0.08))
+		draw_rect(r, Color(1, 1, 1, 0.4), false, 2.0)
+		var c := r.get_center()
+		var dx := -1.0 if side == 0 else 1.0
+		draw_colored_polygon(PackedVector2Array([c + Vector2(dx * 12, 0), c + Vector2(-dx * 8, -12), c + Vector2(-dx * 8, 12)]), Color.WHITE)
+	draw_string(font, Vector2(fine_l_rect.position.x, fine_l_rect.end.y + 16), "ince nişan", HORIZONTAL_ALIGNMENT_CENTER, fine_r_rect.end.x - fine_l_rect.position.x, 13, Color(1, 1, 1, 0.55))
 
-	var hint := "Nişan için masaya dokun. İstakayı tutup geri çek, bırakınca vurur."
-	if view_aim:
-		hint = "Nişanı sağa-sola kaydırarak ince ayarla. İstakayı geri çekip bırak."
+	var hint := "İstakayı arkasından tutup çevir; masada kaydırınca nişan yavaş döner."
 	if ball_in_hand and state == State.AIM:
 		hint = "Top elinde: beyaz topu sürükleyip yerleştir."
-	draw_string(font, Vector2(0, 1272), hint, HORIZONTAL_ALIGNMENT_CENTER, W, 15, Color(1, 1, 1, 0.75))
+	if cpu[current] and state == State.AIM:
+		hint = "Bilgisayar düşünüyor..."
+	draw_string(font, Vector2(0, panel_y + 182), hint, HORIZONTAL_ALIGNMENT_CENTER, W, 15, Color(1, 1, 1, 0.75))
 
 
 func draw_over() -> void:
-	draw_rect(Rect2(0, 0, W, H), Color(0, 0, 0, 0.65))
+	draw_rect(Rect2(-2000, -2000, W + 4000, 6000), Color(0, 0, 0, 0.65))
 	draw_string(font, Vector2(0, 560), "%s kazandı!" % pname(winner), HORIZONTAL_ALIGNMENT_CENTER, W, 48, Color("f5c518"))
 	draw_string(font, Vector2(0, 620), message, HORIZONTAL_ALIGNMENT_CENTER, W, 22, Color.WHITE)
 	draw_rect(restart_rect, Color("1d7a46"))

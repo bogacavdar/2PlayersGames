@@ -59,9 +59,9 @@ def bilardo():
     cush = (x >= X0 - 9) & (x < X1 + 9) & (y >= Y0 - 9) & (y < Y1 + 9)
     img[cush] = (16, 92, 50)
     felt = (x >= X0) & (x < X1) & (y >= Y0) & (y < Y1)
-    fn = noise(W, H, 3, 7.0) + noise(W, H, 60, 10.0)
-    light = vignette(W, H, 0.55)
-    base = np.stack([30 + fn, 128 + fn * 1.6, 72 + fn], -1) * light[..., None]
+    fn = noise(W, H, 3, 6.0) + noise(W, H, 60, 8.0)
+    light = vignette(W, H, 0.3)
+    base = np.stack([20 + fn, 150 + fn * 1.6, 84 + fn], -1) * light[..., None]
     img[felt] = base[felt]
     # çuhanın bant dibindeki gölgesi
     d_edge = np.minimum.reduce([x - X0, X1 - x, y - Y0, Y1 - y])
@@ -131,7 +131,7 @@ def top_golge():
 def hokey():
     L, RT, TOP, BOT = 36, 684, 60, 1220
     MID = (TOP + BOT) / 2
-    GOAL_W = 230
+    GOAL_W = 310
     y, x = np.mgrid[0:H, 0:W].astype(np.float32)
     img = np.zeros((H, W, 3), np.float32)
     # arka: koyu lacivert, hafif ışık
