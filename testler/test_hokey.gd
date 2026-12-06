@@ -38,8 +38,38 @@ func _physics_process(_delta: float) -> void:
 		touch_test()
 
 
+var corner_phase := -1
+var corner_frames := 0
+
+
+func corner_test() -> void:
+	# Ekran görüntüsündeki durum: disk sağ üst köşede, bilgisayar yanında.
+	for k in range(4):
+		var pos: Vector2 = [Vector2(654, 90), Vector2(66, 90), Vector2(654, 1190), Vector2(360, 90)][k]
+		game.reset_match()
+		game.cpu = [true, true]
+		game.puck = pos
+		game.puck_v = Vector2.ZERO
+		game.mallets[1] = Vector2(580, 200)
+		game.mallets[0] = Vector2(580, 1100)
+		var moved := false
+		for f in range(60 * 5):
+			game._physics_process(1.0 / 60.0)
+			if game.puck.distance_to(pos) > 150.0 or game.state != 0:
+				moved = true
+				print("köşe ", k, ": disk ", f / 60.0, " sn'de kurtuldu")
+				break
+		if not moved:
+			print("TEST HATASI: disk köşede takıldı ", pos, " -> ", game.puck)
+			get_tree().quit(1)
+			return
+
+
 func touch_test() -> void:
 	set_physics_process(false)
+	corner_test()
+	if not is_inside_tree():
+		return
 	game.reset_match()
 	game.cpu = [false, true]
 	var ev := InputEventScreenTouch.new()

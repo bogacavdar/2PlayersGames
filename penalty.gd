@@ -1,8 +1,9 @@
 extends Node2D
-# Penaltı Atışı — sırayla 5'er atış, eşitlikte seri penaltı.
-# Şutçu topa dokunup kaleye doğru kaydırır: parmağın bıraktığı yer hedef,
+# Penaltı Atışı — iki oyuncu (ya da oyuncu ve bilgisayar) sırayla yapay zeka
+# kaleciye penaltı atar. 5'er atış, eşitlikte seri penaltı.
+# Şut: topa dokunup kaleye doğru kaydır. Parmağın bıraktığı yer hedef,
 # kaydırma hızı şutun hızı, yolu eğri çizmek falso verir.
-# Kaleci olan oyuncu kalenin önüne dokunup sürükleyerek kaleciyi uçurur.
+# Kalecinin vuruş alanı çizimiyle birebir aynı: top kaleciye değerse gol olmaz.
 
 const W := 720.0
 const H := 1280.0
@@ -12,16 +13,22 @@ const BAR_Y := 310.0        # üst direğin alt kenarı
 const GROUND := 560.0       # kale çizgisi
 const SPOT := Vector2(360, 1040)
 const BALL_R := 26.0
-const KEEPER_HOME := Vector2(360, 478)
-const KEEPER_REACH := 55.0
+const BALL_END_SCALE := 0.42
+const KEEPER_SCALE := 0.74       # kale 7.32 m ise kaleci ~2 m boyunda
+const KEEPER_HOME := Vector2(360, 499)
 
 enum State { READY, FLIGHT, RESULT, OVER }
+
+# Kaleci zorlukları: tepki süresi (sn), tahmin hatası (px), hız (px/sn)
+var k_delay := [0.42, 0.37, 0.32, 0.28]
+var k_error := [140.0, 105.0, 80.0, 60.0]
+var k_speed := [180.0, 230.0, 270.0, 310.0]
 
 var font: Font
 var state: int = State.READY
 var paused := false
-var cpu := [false, false]
-var difficulty := 1
+var cpu := [false, false]       # şutçular: bilgisayar mı?
+var difficulty := 1             # kaleci (ve bilgisayar şutçu) zorluğu
 
 var results: Array = [[], []]   # her oyuncunun atış sonuçları (true = gol)
 var shooter := 0
@@ -39,18 +46,23 @@ var t := 0.0
 var outcome := ""
 var result_timer := 0.0
 var cpu_timer := 0.0
+var ball_stop := SPOT           # top kaleciye/direğe çarptığı yer
+var ball_stop_scale := 1.0
+var deflect := Vector2.ZERO
+var result_age := 0.0
 
 # kaleci
 var keeper := KEEPER_HOME
 var keeper_target := KEEPER_HOME
-var keeper_touch := -1
-var cpu_keeper_delay := -1.0
+var keeper_delay := -1.0
+var idle_t := 0.0
 
 var pause_rect := Rect2(W - 86, 26, 70, 70)
 var field_tex: Texture2D = preload("res://assets/penalti_saha.png")
 var shade_tex: Texture2D = preload("res://assets/top_golge.png")
 var pause_items := ["Devam Et", "Yeniden Başla", "Menü"]
 var colors := [Color("e03131"), Color("1f6feb")]
+var kit := Color("c6f432")
 
 
 func _ready() -> void:
@@ -60,6 +72,11 @@ func _ready() -> void:
 	cpu[1] = Global.vs_cpu
 	difficulty = Global.difficulty
 	reset_match()
+
+
+# Telefonun en-boy oranı farklıysa oyun alanı ekranın ortasında durur.
+func center_on_screen() -> void:
+	position = ((get_viewport_rect().size - Vector2(W, H)) / 2.0).floor()
 
 
 func reset_match() -> void:
@@ -76,17 +93,13 @@ func new_kick() -> void:
 	outcome = ""
 	swipe.clear()
 	swipe_touch = -1
-	keeper_touch = -1
 	keeper = KEEPER_HOME
 	keeper_target = KEEPER_HOME
+	keeper_delay = -1.0
 	ball_start = SPOT
 	ball_target = SPOT
 	cpu_timer = 1.1
-	cpu_keeper_delay = -1.0
-
-
-func keeper_player() -> int:
-	return 1 - shooter
+	result_age = 0.0
 
 
 func pname(i: int) -> String:
@@ -105,11 +118,6 @@ func goals(i: int) -> int:
 
 # ---------------------------------------------------------------- dokunma
 
-# Telefonun en-boy oranı farklıysa oyun alanı ekranın ortasında durur.
-func center_on_screen() -> void:
-	position = ((get_viewport_rect().size - Vector2(W, H)) / 2.0).floor()
-
-
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var e := event as InputEventScreenTouch
@@ -121,8 +129,6 @@ func _input(event: InputEvent) -> void:
 		var d := event as InputEventScreenDrag
 		if d.index == swipe_touch:
 			swipe.append(d.position - position)
-		elif d.index == keeper_touch:
-			keeper_target = clamp_keeper(d.position - position)
 
 
 func touch_down(idx: int, p: Vector2) -> void:
@@ -136,15 +142,9 @@ func touch_down(idx: int, p: Vector2) -> void:
 		swipe_touch = idx
 		swipe = [p]
 		swipe_t0 = Time.get_ticks_msec() / 1000.0
-		return
-	if (state == State.READY or state == State.FLIGHT) and not cpu[keeper_player()] and p.y < 760.0 and p.y > 150.0:
-		keeper_touch = idx
-		keeper_target = clamp_keeper(p)
 
 
 func touch_up(idx: int, p: Vector2) -> void:
-	if idx == keeper_touch:
-		keeper_touch = -1
 	if idx != swipe_touch:
 		return
 	swipe_touch = -1
@@ -170,10 +170,6 @@ func touch_up(idx: int, p: Vector2) -> void:
 		target = start + dir * k
 	var ft := clampf(lerpf(0.95, 0.42, (speed - 500.0) / 2600.0), 0.42, 0.95)
 	kick(target, clampf(-dev * 1.6, -170.0, 170.0), ft)
-
-
-func clamp_keeper(p: Vector2) -> Vector2:
-	return Vector2(clampf(p.x, POST_L - 20.0, POST_R + 20.0), clampf(p.y, BAR_Y + 10.0, KEEPER_HOME.y))
 
 
 func tap_menu(p: Vector2) -> void:
@@ -205,7 +201,7 @@ func _notification(what: int) -> void:
 			paused = not paused
 
 
-# ---------------------------------------------------------------- oyun akışı
+# ---------------------------------------------------------------- şut ve kaleci
 
 func kick(target: Vector2, curve: float, ft: float) -> void:
 	ball_target = target
@@ -213,8 +209,7 @@ func kick(target: Vector2, curve: float, ft: float) -> void:
 	flight_time = ft
 	t = 0.0
 	state = State.FLIGHT
-	if cpu[keeper_player()]:
-		cpu_keeper_delay = [0.30, 0.27, 0.24, 0.20][difficulty]
+	keeper_delay = k_delay[difficulty]
 
 
 func ball_pos(tt: float) -> Vector2:
@@ -223,32 +218,128 @@ func ball_pos(tt: float) -> Vector2:
 	return base + Vector2(-d.y, d.x) * ball_curve * sin(PI * tt)
 
 
+func ball_scale(tt: float) -> float:
+	return lerpf(1.0, BALL_END_SCALE, tt)
+
+
+# Kalecinin duruşu: yana uçtukça yatar, yükseldikçe kolları açılır.
+func keeper_lean() -> float:
+	var lift := keeper_lift()
+	return clampf((keeper.x - KEEPER_HOME.x) / 200.0, -1.0, 1.0) * 1.25 * (1.0 - lift * 0.45)
+
+
+func keeper_lift() -> float:
+	return clampf((KEEPER_HOME.y - keeper.y) / 150.0, 0.0, 1.0)
+
+
+# Kalecinin vücut parçaları, kendi koordinatlarında (çizim de bunları kullanır)
+func keeper_parts() -> Dictionary:
+	var lift := keeper_lift()
+	var k := KEEPER_SCALE
+	var hand_y := (-92.0 + lift * 40.0) * k
+	return {
+		"body": Rect2(-28 * k, -52 * k, 56 * k, 84 * k),
+		"legs": Rect2(-26 * k, 30 * k, 52 * k, 52 * k),
+		"head": [Vector2(0, -72 * k), 21.0 * k],
+		"arm_l": [Vector2(-28 * k, -42 * k), Vector2(-74 * k, hand_y)],
+		"arm_r": [Vector2(28 * k, -42 * k), Vector2(74 * k, hand_y)],
+		"glove_l": [Vector2(-74 * k, hand_y), 14.0 * k],
+		"glove_r": [Vector2(74 * k, hand_y), 14.0 * k],
+	}
+
+
+func keeper_touches(p: Vector2, r: float) -> bool:
+	var lp := (p - keeper).rotated(-keeper_lean())
+	var parts := keeper_parts()
+	for key in ["body", "legs"]:
+		var rect: Rect2 = parts[key]
+		var cp := Vector2(clampf(lp.x, rect.position.x, rect.end.x), clampf(lp.y, rect.position.y, rect.end.y))
+		if cp.distance_to(lp) <= r:
+			return true
+	for key in ["head", "glove_l", "glove_r"]:
+		var c: Array = parts[key]
+		if lp.distance_to(c[0]) <= r + float(c[1]):
+			return true
+	for key in ["arm_l", "arm_r"]:
+		var seg: Array = parts[key]
+		var cp2 := Geometry2D.get_closest_point_to_segment(lp, seg[0], seg[1])
+		if cp2.distance_to(lp) <= r + 8.0 * KEEPER_SCALE:
+			return true
+	return false
+
+
+func hits_frame(p: Vector2, r: float) -> bool:
+	# direkler (10 px kalınlık) ve üst direk
+	var posts := [Rect2(POST_L - 10, BAR_Y - 10, 10, GROUND - BAR_Y + 10), Rect2(POST_R, BAR_Y - 10, 10, GROUND - BAR_Y + 10), Rect2(POST_L - 10, BAR_Y - 10, POST_R - POST_L + 20, 10)]
+	for rect in posts:
+		var rr: Rect2 = rect
+		var cp := Vector2(clampf(p.x, rr.position.x, rr.end.x), clampf(p.y, rr.position.y, rr.end.y))
+		if cp.distance_to(p) <= r:
+			return true
+	return false
+
+
 func _physics_process(delta: float) -> void:
 	if paused or state == State.OVER:
 		return
+	step(delta)
+
+
+func step(delta: float) -> void:
 	if state == State.READY and cpu[shooter]:
 		cpu_timer -= delta
 		if cpu_timer <= 0.0:
 			cpu_kick()
-	if cpu[keeper_player()] and state == State.FLIGHT and cpu_keeper_delay >= 0.0:
-		cpu_keeper_delay -= delta
-		if cpu_keeper_delay < 0.0:
-			var err: float = [150.0, 115.0, 85.0, 60.0][difficulty]
-			keeper_target = clamp_keeper(ball_target + Vector2(randf_range(-err, err), randf_range(-err, err) * 0.6))
-	# kaleci hareketi
-	# Kaleci köşelere ancak erken davranırsa yetişir.
-	var ks: float = [180.0, 210.0, 240.0, 270.0][difficulty] if cpu[keeper_player()] else 440.0
-	keeper = keeper + (keeper_target - keeper).limit_length(ks * delta)
+	# kaleci
+	if state == State.READY:
+		# şuttan önce yerinde hafifçe sallanır
+		idle_t += delta
+		keeper_target = KEEPER_HOME + Vector2(sin(idle_t * 2.2) * 14.0, 0)
+	elif state == State.FLIGHT and keeper_delay >= 0.0:
+		keeper_delay -= delta
+		if keeper_delay < 0.0:
+			var err: float = k_error[difficulty]
+			var guess := ball_target + Vector2(randf_range(-err, err), randf_range(-err, err) * 0.6)
+			keeper_target = Vector2(clampf(guess.x, POST_L - 10.0, POST_R + 10.0), clampf(guess.y, BAR_Y + 30.0, KEEPER_HOME.y))
+	if state != State.RESULT:
+		keeper += (keeper_target - keeper).limit_length(k_speed[difficulty] * delta)
 
 	if state == State.FLIGHT:
-		t += delta / flight_time
+		t = minf(t + delta / flight_time, 1.0)
+		var bp := ball_pos(t)
+		var br := BALL_R * ball_scale(t)
+		# top kale çizgisine yaklaşınca kaleciye ya da direğe değiyor mu?
+		if t > 0.95:
+			if keeper_touches(bp, br):
+				finish_kick("Kurtardı!", false, bp, (bp - keeper).normalized())
+				return
+			if hits_frame(bp, br) and t > 0.96:
+				finish_kick("Direk!", false, bp, (SPOT - bp).normalized())
+				return
 		if t >= 1.0:
-			t = 1.0
-			resolve()
+			var p := ball_target
+			var inside := p.x > POST_L and p.x < POST_R and p.y > BAR_Y and p.y < GROUND + 5.0
+			if inside:
+				finish_kick("GOL!", true, p, Vector2.ZERO)
+			else:
+				finish_kick("Dışarı!", false, p, (p - SPOT).normalized())
 	elif state == State.RESULT:
 		result_timer -= delta
+		result_age += delta
 		if result_timer <= 0.0:
 			next_turn()
+
+
+func finish_kick(text: String, scored: bool, at: Vector2, dir: Vector2) -> void:
+	outcome = text
+	ball_stop = at
+	ball_stop_scale = ball_scale(t)
+	deflect = dir
+	results[shooter].append(scored)
+	Global.vibrate(80 if scored else 40)
+	state = State.RESULT
+	result_timer = 1.6
+	result_age = 0.0
 
 
 func cpu_kick() -> void:
@@ -256,7 +347,6 @@ func cpu_kick() -> void:
 	var x: float
 	var y: float
 	if randf() < miss:
-		# dışarı ya da üstten
 		if randf() < 0.5:
 			x = POST_L - 40.0 if randf() < 0.5 else POST_R + 40.0
 			y = randf_range(BAR_Y + 40.0, GROUND - 20.0)
@@ -267,33 +357,12 @@ func cpu_kick() -> void:
 		# Köşeye nişan alır; zorluk arttıkça köşeye daha yakın vurur.
 		var side := -1.0 if randf() < 0.5 else 1.0
 		var high := randf() < 0.6
-		var corner := Vector2(360.0 + side * 185.0, 340.0 if high else 538.0)
-		var sc: float = [110.0, 85.0, 60.0, 40.0][difficulty]
+		var corner := Vector2(360.0 + side * 180.0, 345.0 if high else 535.0)
+		var sc: float = [130.0, 100.0, 75.0, 50.0][difficulty]
 		x = corner.x - side * randf() * sc
 		y = corner.y + (1.0 if high else -1.0) * randf() * sc * 0.6
-	var ft: float = [0.8, 0.68, 0.58, 0.5][difficulty]
+	var ft: float = [0.78, 0.66, 0.56, 0.48][difficulty]
 	kick(Vector2(x, y), randf_range(-60.0, 60.0), ft)
-
-
-func resolve() -> void:
-	var p := ball_target
-	var saved := keeper.distance_to(p) < KEEPER_REACH + BALL_R * 0.42
-	var inside := p.x > POST_L and p.x < POST_R and p.y > BAR_Y and p.y < GROUND + 5.0
-	var near_post := absf(p.x - POST_L) < 12.0 or absf(p.x - POST_R) < 12.0 or (absf(p.y - BAR_Y) < 12.0 and p.x > POST_L - 12.0 and p.x < POST_R + 12.0)
-	var scored := false
-	if near_post and p.y > BAR_Y - 12.0:
-		outcome = "Direk!"
-	elif not inside:
-		outcome = "Dışarı!"
-	elif saved:
-		outcome = "Kurtardı!"
-	else:
-		outcome = "GOL!"
-		scored = true
-	results[shooter].append(scored)
-	Global.vibrate(80 if scored else 40)
-	state = State.RESULT
-	result_timer = 1.5
 
 
 func next_turn() -> void:
@@ -346,17 +415,27 @@ func _draw() -> void:
 	draw_rect(Rect2(POST_R, BAR_Y - 10, 10, GROUND - BAR_Y + 10), Color.WHITE)
 	draw_rect(Rect2(POST_L - 10, BAR_Y - 10, POST_R - POST_L + 20, 10), Color.WHITE)
 
-	# kaleci top kaleden önce mi sonra mı çizilmeli: top yaklaşınca önde
-	var bp := ball_pos(t) if state != State.READY else SPOT
-	var bs := lerpf(1.0, 0.42, t) if state != State.READY else 1.0
-	if t > 0.97 and outcome != "Kurtardı!":
+	# topun yeri
+	var bp := SPOT
+	var bs := 1.0
+	if state == State.FLIGHT:
+		bp = ball_pos(t)
+		bs = ball_scale(t)
+	elif state == State.RESULT or state == State.OVER:
+		bs = ball_stop_scale
+		if outcome == "GOL!":
+			bp = ball_stop + Vector2(0, minf(result_age, 0.3) * 60.0)
+		else:
+			bp = ball_stop + deflect * minf(result_age, 0.6) * 420.0
+			bs = ball_stop_scale * (1.0 + minf(result_age, 0.6) * 0.6)
+	var behind := (state == State.RESULT or state == State.OVER) and outcome == "GOL!"
+	if behind:
 		draw_ball(bp, bs)
 		draw_keeper()
 	else:
 		draw_keeper()
 		draw_ball(bp, bs)
 
-	# şut yolu (parmak izi)
 	if swipe.size() > 1:
 		draw_polyline(PackedVector2Array(swipe), Color(1, 1, 1, 0.5), 4.0)
 
@@ -364,7 +443,7 @@ func _draw() -> void:
 
 	if state == State.RESULT:
 		var good := outcome == "GOL!"
-		draw_rect(Rect2(0, 640, W, 140), Color(0, 0, 0, 0.5))
+		draw_rect(Rect2(-2000, 640, W + 4000, 140), Color(0, 0, 0, 0.5))
 		draw_string(font, Vector2(0, 735), outcome, HORIZONTAL_ALIGNMENT_CENTER, W, 72, Color("f5c518") if good else Color.WHITE)
 	if state == State.OVER:
 		overlay("%s kazandı!" % pname(winner), "%d - %d" % [goals(0), goals(1)], ["Rövanş", "Menü"])
@@ -373,7 +452,11 @@ func _draw() -> void:
 
 
 func draw_ball(p: Vector2, s: float) -> void:
-	var shadow_y := lerpf(SPOT.y, GROUND, t) if state != State.READY else SPOT.y
+	var shadow_y := SPOT.y
+	if state == State.FLIGHT:
+		shadow_y = lerpf(SPOT.y, GROUND, t)
+	elif state != State.READY:
+		shadow_y = GROUND
 	draw_circle(Vector2(p.x, shadow_y + 6), BALL_R * s, Color(0, 0, 0, 0.25))
 	draw_circle(p, BALL_R * s, Color.WHITE)
 	draw_circle(p, BALL_R * s * 0.36, Color("222222"))
@@ -384,20 +467,29 @@ func draw_ball(p: Vector2, s: float) -> void:
 
 
 func draw_keeper() -> void:
-	var col: Color = colors[keeper_player()]
-	# uçarken yana yatar
-	var lean := clampf((keeper.x - KEEPER_HOME.x) / 220.0, -1.0, 1.0) * 1.2
-	var lift := clampf((KEEPER_HOME.y - keeper.y) / 150.0, 0.0, 1.0)
-	lean *= 1.0 - lift * 0.5
-	draw_set_transform(keeper, lean, Vector2.ONE)
-	draw_rect(Rect2(-26, -50, 52, 80), col)                      # gövde
-	draw_rect(Rect2(-24, 30, 20, 50), Color("222222"))           # bacaklar
-	draw_rect(Rect2(4, 30, 20, 50), Color("222222"))
-	draw_circle(Vector2(0, -68), 20, Color("e0b080"))            # kafa
-	draw_line(Vector2(-26, -40), Vector2(-70, -90 + lift * 40), col, 14.0)   # kollar
-	draw_line(Vector2(26, -40), Vector2(70, -90 + lift * 40), col, 14.0)
-	draw_circle(Vector2(-70, -90 + lift * 40), 12, Color("f5c518"))         # eldivenler
-	draw_circle(Vector2(70, -90 + lift * 40), 12, Color("f5c518"))
+	var parts := keeper_parts()
+	draw_set_transform(keeper + Vector2(8, 11), keeper_lean(), Vector2.ONE)
+	var shadow := Color(0, 0, 0, 0.18)
+	draw_rect(parts["body"], shadow)
+	draw_set_transform(keeper, keeper_lean(), Vector2.ONE)
+	var k := KEEPER_SCALE
+	var legs: Rect2 = parts["legs"]
+	draw_rect(Rect2(legs.position, Vector2(legs.size.x * 0.42, legs.size.y)), Color("1b1b1b"))
+	draw_rect(Rect2(legs.position + Vector2(legs.size.x * 0.58, 0), Vector2(legs.size.x * 0.42, legs.size.y)), Color("1b1b1b"))
+	for side in ["arm_l", "arm_r"]:
+		var seg: Array = parts[side]
+		draw_line(seg[0], seg[1], kit.darkened(0.15), 16.0 * k)
+	var body: Rect2 = parts["body"]
+	draw_rect(body, kit)
+	draw_rect(Rect2(body.position, Vector2(body.size.x, 14 * k)), kit.darkened(0.25))
+	draw_string(font, Vector2(body.position.x, 0), "1", HORIZONTAL_ALIGNMENT_CENTER, body.size.x, int(30 * k), Color(0, 0, 0, 0.6))
+	var head: Array = parts["head"]
+	draw_circle(head[0], head[1], Color("e0b080"))
+	draw_circle(head[0] + Vector2(0, -8 * k), head[1] * 0.8, Color("3a2a1a"))
+	for side in ["glove_l", "glove_r"]:
+		var g: Array = parts[side]
+		draw_circle(g[0], g[1], Color("ff7a1a"))
+		draw_circle(g[0], g[1] * 0.55, Color("ffd08a"))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -408,7 +500,6 @@ func draw_hud() -> void:
 		draw_circle(Vector2(26, y - 8), 9, colors[i])
 		draw_string(font, Vector2(44, y), pname(i), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color.WHITE)
 		var rs: Array = results[i]
-		var n: int = maxi(5, rs.size())
 		var start: int = rs.size() - 5 if rs.size() > 5 else 0
 		for k in range(5):
 			var idx := start + k
@@ -417,27 +508,21 @@ func draw_hud() -> void:
 				c = Color("3ddc84") if rs[idx] else Color("ff4d4d")
 			draw_circle(Vector2(250 + k * 34, y - 8), 12, c)
 		draw_string(font, Vector2(430, y), str(goals(i)), HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color("f5c518"))
-		if n > 5 and i == 0:
-			draw_string(font, Vector2(470, 70), "Seri penaltı", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 1, 1, 0.7))
-	# duraklat
+	if results[0].size() > 5 or results[1].size() > 5:
+		draw_string(font, Vector2(470, 70), "Seri penaltı", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 1, 1, 0.7))
 	draw_rect(pause_rect, Color(1, 1, 1, 0.08))
 	draw_rect(pause_rect, Color(1, 1, 1, 0.4), false, 2.0)
 	var c2 := pause_rect.get_center()
 	draw_rect(Rect2(c2.x - 12, c2.y - 16, 8, 32), Color.WHITE)
 	draw_rect(Rect2(c2.x + 4, c2.y - 16, 8, 32), Color.WHITE)
-	# sıra ve ipucu
 	if state == State.READY or state == State.FLIGHT:
-		var info := "Şut: %s   ·   Kaleci: %s" % [pname(shooter), pname(keeper_player())]
 		draw_rect(Rect2(-2000, 1150, W + 4000, 2000), Color(0, 0, 0, 0.35))
+		var info := "Sıra: %s   ·   Kaleci: %s" % [pname(shooter), Global.DIFFICULTY_NAMES[difficulty]]
 		draw_string(font, Vector2(0, 1190), info, HORIZONTAL_ALIGNMENT_CENTER, W, 22, Color.WHITE)
-		var hint := ""
-		if not cpu[shooter]:
-			hint = "Topa dokun, kaleye doğru kaydır. Eğri çizersen falso alır."
-		if not cpu[keeper_player()]:
-			hint += ("\n" if hint != "" else "") + "Kaleci: kalenin önüne dokunup sürükle."
-		var lines := hint.split("\n")
-		for k in range(lines.size()):
-			draw_string(font, Vector2(0, 1224 + k * 24), lines[k], HORIZONTAL_ALIGNMENT_CENTER, W, 17, Color(1, 1, 1, 0.75))
+		var hint := "Topa dokun, kaleye doğru kaydır. Eğri çizersen falso alır."
+		if cpu[shooter]:
+			hint = "Bilgisayar atıyor..."
+		draw_string(font, Vector2(0, 1228), hint, HORIZONTAL_ALIGNMENT_CENTER, W, 17, Color(1, 1, 1, 0.75))
 
 
 func overlay(title: String, sub: String, items: Array) -> void:

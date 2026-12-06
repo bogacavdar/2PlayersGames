@@ -108,7 +108,7 @@ func menu_page(parent: Control, title: String, subtitle: String) -> VBoxContaine
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for side in ["left", "right"]:
 		margin.add_theme_constant_override("margin_" + side, 40)
-	margin.add_theme_constant_override("margin_top", 70)
+	margin.add_theme_constant_override("margin_top", 40)
 	margin.add_theme_constant_override("margin_bottom", 40)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 20)
@@ -131,7 +131,7 @@ func menu_page(parent: Control, title: String, subtitle: String) -> VBoxContaine
 		st.add_theme_color_override("font_color", Color(1, 1, 1, 0.65))
 		box.add_child(st)
 	var gap := Control.new()
-	gap.custom_minimum_size = Vector2(0, 24)
+	gap.custom_minimum_size = Vector2(0, 8)
 	box.add_child(gap)
 	return box
 

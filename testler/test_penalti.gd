@@ -42,10 +42,55 @@ func _physics_process(_delta: float) -> void:
 		start_match()
 
 
+# İnsan gibi rastgele (kale içine) şutlarla kalecinin kurtarış oranını ölçer.
+func save_rates() -> bool:
+	var rates: Array = []
+	for d in range(4):
+		var saves := 0
+		var hits_keeper_but_goal := 0
+		var n := 400
+		for k in range(n):
+			game.reset_match()
+			game.cpu = [false, false]
+			game.difficulty = d
+			# insanlar çoğunlukla köşelere vurur: yarısı köşe bölgesine, yarısı rastgele
+			var target := Vector2(randf_range(165, 555), randf_range(325, 548))
+			if k % 2 == 0:
+				target.x = randf_range(165, 275) if randf() < 0.5 else randf_range(445, 555)
+			game.kick(target, randf_range(-40, 40), randf_range(0.45, 0.75))
+			var guard := 0
+			while game.state == 1 and guard < 400:
+				game.step(1.0 / 60.0)
+				guard += 1
+			if game.outcome == "Kurtardı!":
+				saves += 1
+			elif game.outcome == "GOL!" and game.keeper_touches(game.ball_target, game.BALL_R * game.BALL_END_SCALE):
+				hits_keeper_but_goal += 1
+		var rate := float(saves) / n
+		rates.append(rate)
+		print("kaleci ", Global.DIFFICULTY_NAMES[d], ": kurtarış %", int(rate * 100), "  (kaleciye değip gol sayılan: ", hits_keeper_but_goal, ")")
+		if hits_keeper_but_goal > 0:
+			print("TEST HATASI: top kaleciye değdiği hâlde gol sayıldı")
+			return false
+	for d in range(3):
+		if rates[d] > rates[d + 1] + 0.02:
+			print("TEST HATASI: zorluk arttıkça kaleci zayıflıyor")
+			return false
+	if rates[0] < 0.05 or rates[0] > 0.35 or rates[3] < 0.3 or rates[3] > 0.75:
+		print("TEST HATASI: kurtarış oranları dengesiz")
+		return false
+	return true
+
+
 func swipe_test() -> void:
 	set_physics_process(false)
+	if not save_rates():
+		get_tree().quit(1)
+		return
 	game.reset_match()
 	game.cpu = [false, true]
+	game.difficulty = 1
+	game.reset_match()
 	game.touch_down(0, Vector2(360, 1040))
 	game.swipe.append(Vector2(340, 900))
 	game.swipe.append(Vector2(300, 700))

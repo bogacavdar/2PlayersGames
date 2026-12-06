@@ -167,6 +167,7 @@ func _physics_process(delta: float) -> void:
 			break
 	for i in range(2):
 		mallet_v[i] = (mallets[i] - mallet_prev[i]) / delta
+	air_nudge(delta)
 
 
 func clamp_mallet(i: int, p: Vector2) -> Vector2:
@@ -186,6 +187,23 @@ func move_mallets(dt: float, _frame: float) -> void:
 		# Parmağı takip eder ama ışınlanmaz; çok hızlı darbe de sınırlı.
 		var max_step := (cpu_speed() if cpu[i] else 5200.0) * dt
 		mallets[i] = cur + (target - cur).limit_length(max_step)
+
+
+var stuck_time := 0.0
+
+
+# Gerçek masada hava diski kımıldatır: duvar dibinde duran disk masanın
+# ortasına doğru hafifçe itilir, böylece kimse onu sıkıştıramaz.
+func air_nudge(delta: float) -> void:
+	var near_wall := puck.x < L + PUCK_R + 40.0 or puck.x > RT - PUCK_R - 40.0 or puck.y < TOP + PUCK_R + 40.0 or puck.y > BOT - PUCK_R - 40.0
+	if puck_v.length() < 70.0 and near_wall:
+		stuck_time += delta
+	else:
+		stuck_time = 0.0
+	if stuck_time > 1.2:
+		var c := Vector2(W / 2.0, MID + (-200.0 if puck.y < MID else 200.0))
+		puck_v = (c - puck).normalized() * 380.0
+		stuck_time = 0.0
 
 
 func step_puck(dt: float) -> void:
@@ -286,6 +304,19 @@ func cpu_target(i: int, _delta: float) -> Vector2:
 		var attack_dir := (Vector2(aim_x, opp_goal.y) - pred).normalized()
 		var behind := pred - attack_dir * (PUCK_R + MALLET_R - 6.0)
 		var m: Vector2 = mallets[i]
+		if clamp_mallet(i, behind).distance_to(behind) > 8.0:
+			# Disk duvara/köşeye dayalı, arkasına geçilemiyor: yandan,
+			# masanın ortasına doğru vur ki duvardan kurtulsun.
+			var to_center := signf(W / 2.0 - pred.x)
+			if to_center == 0.0:
+				to_center = 1.0
+			var side := pred - Vector2(to_center, 0.0) * (PUCK_R + MALLET_R + 4.0)
+			if clamp_mallet(i, side).distance_to(side) > 8.0:
+				# Köşede: alttan/üstten çapraz vur.
+				side = pred - Vector2(-to_center * 0.6, dir_to_own).normalized() * (PUCK_R + MALLET_R + 4.0)
+			if m.distance_to(side) < 14.0 or (pred - m).length() < PUCK_R + MALLET_R + 6.0:
+				return pred + (pred - side).normalized() * 50.0
+			return side
 		if (m.y - pred.y) * dir_to_own < 0.0:
 			# Tokmak diskin önündeyse önce yandan dolaş.
 			return Vector2(pred.x + (80.0 if m.x < pred.x else -80.0), pred.y + dir_to_own * 90.0)

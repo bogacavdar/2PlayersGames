@@ -1,49 +1,77 @@
 extends Control
-# Hava hokeyi ve penaltı için ortak menü: 2 kişi ya da bilgisayara karşı,
-# bilgisayara karşıysa zorluk seçimi.
+# Hava hokeyi, penaltı ve basketbol için ortak menü: 2 kişi ya da
+# bilgisayara karşı, gerekirse zorluk seçimi.
+
+const GAMES := {
+	"hockey": {
+		"title": "Hava Hokeyi",
+		"sub": "7 gole ilk ulaşan kazanır",
+		"image": "res://assets/kapak_hokey.png",
+		"scene": "res://hockey.tscn",
+		"two_needs_diff": false,
+		"diff_label": "Bilgisayarın zorluğu",
+	},
+	"penalty": {
+		"title": "Penaltı Atışı",
+		"sub": "Yapay zeka kaleciye karşı 5'er atış",
+		"image": "res://assets/kapak_penalti.png",
+		"scene": "res://penalty.tscn",
+		"two_needs_diff": true,
+		"diff_label": "Kalecinin zorluğu",
+	},
+	"basket": {
+		"title": "Basket Atışı",
+		"sub": "Aynı yerden sırayla atış, çok basket atan kazanır",
+		"image": "res://assets/kapak_basket.png",
+		"scene": "res://basket.tscn",
+		"two_needs_diff": false,
+		"diff_label": "Bilgisayarın zorluğu",
+	},
+}
 
 var page := "mode"
+var pending_cpu := false
 
 
 func _ready() -> void:
 	show_page("mode")
 
 
-func game_title() -> String:
-	return "Hava Hokeyi" if Global.menu_game == "hockey" else "Penaltı Atışı"
-
-
-func game_image() -> String:
-	return "res://assets/kapak_hokey.png" if Global.menu_game == "hockey" else "res://assets/kapak_penalti.png"
-
-
-func game_scene() -> String:
-	return "res://hockey.tscn" if Global.menu_game == "hockey" else "res://penalty.tscn"
+func info() -> Dictionary:
+	return GAMES.get(Global.menu_game, GAMES["hockey"])
 
 
 func show_page(p: String) -> void:
 	page = p
 	Global.clear_children(self)
+	var g := info()
 	if p == "mode":
-		var sub := "7 gole ilk ulaşan kazanır" if Global.menu_game == "hockey" else "5'er atış, eşitlikte seri penaltı"
-		Global.build_menu(self, game_title(), sub, [
-			["2 Kişi", func(): _start(false), true],
-			["Bilgisayara Karşı", func(): show_page("diff"), true],
+		Global.build_menu(self, g["title"], g["sub"], [
+			["2 Kişi", func(): _choose(false), true],
+			["Bilgisayara Karşı", func(): _choose(true), true],
 			["Ana Menü", func(): Global.go("res://main_menu.tscn"), true],
-		], game_image())
+		], g["image"])
 	else:
 		var items: Array = []
 		for i in range(4):
 			var d := i
-			items.append([Global.DIFFICULTY_NAMES[i], func(): _start(true, d), true])
+			items.append([Global.DIFFICULTY_NAMES[i], func(): _start(pending_cpu, d), true])
 		items.append(["Geri", func(): show_page("mode"), true])
-		Global.build_menu(self, game_title(), "Zorluk seç", items, game_image())
+		Global.build_menu(self, g["title"], g["diff_label"], items, g["image"])
+
+
+func _choose(cpu: bool) -> void:
+	pending_cpu = cpu
+	if cpu or info()["two_needs_diff"]:
+		show_page("diff")
+	else:
+		_start(false)
 
 
 func _start(cpu: bool, diff: int = 1) -> void:
 	Global.vs_cpu = cpu
 	Global.difficulty = diff
-	Global.go(game_scene())
+	Global.go(info()["scene"])
 
 
 func _notification(what: int) -> void:

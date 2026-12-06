@@ -52,14 +52,18 @@ jobs:
       - name: Penaltı testi
         run: timeout 600 godot --headless --fixed-fps 60 res://testler/test_penalti.tscn 2>&1 | tee penalti.log || true
 
+      - name: Basket testi
+        run: timeout 600 godot --headless res://testler/test_basket.tscn 2>&1 | tee basket.log || true
+
       - name: Hataları kontrol et
         run: |
-          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|TEST HATASI|Invalid call|Invalid access|Invalid get|Invalid set" import.log menu.log test.log hokey.log penalti.log; then
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|TEST HATASI|Invalid call|Invalid access|Invalid get|Invalid set" import.log menu.log test.log hokey.log penalti.log basket.log; then
             echo "Kodda hata bulundu"; exit 1
           fi
           grep -q "TEST TAMAM" test.log || { echo "Bilardo testi tamamlanmadı"; exit 1; }
           grep -q "HOKEY TEST TAMAM" hokey.log || { echo "Hokey testi tamamlanmadı"; exit 1; }
           grep -q "PENALTI TEST TAMAM" penalti.log || { echo "Penaltı testi tamamlanmadı"; exit 1; }
+          grep -q "BASKET TEST TAMAM" basket.log || { echo "Basket testi tamamlanmadı"; exit 1; }
 
       - name: Android APK derle
         run: |
