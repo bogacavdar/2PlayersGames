@@ -8,7 +8,7 @@ func _ready() -> void:
 		["Devam Et", _continue, can_continue],
 		["Yeni Oyun", _new_game, true],
 		["Ana Menü", func(): Global.go("res://main_menu.tscn"), true],
-	])
+	], "res://assets/kapak_bilardo.png")
 
 
 func _continue() -> void:

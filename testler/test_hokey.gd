@@ -45,11 +45,11 @@ func touch_test() -> void:
 	var ev := InputEventScreenTouch.new()
 	ev.index = 0
 	ev.pressed = true
-	ev.position = Vector2(200, 1000)
+	ev.position = Vector2(200, 1000) + game.position
 	game._input(ev)
 	var drag := InputEventScreenDrag.new()
 	drag.index = 0
-	drag.position = Vector2(500, 900)
+	drag.position = Vector2(500, 900) + game.position
 	game._input(drag)
 	if game.targets[0] != Vector2(500, 900):
 		print("TEST HATASI: dokunma tokmağa ulaşmadı")

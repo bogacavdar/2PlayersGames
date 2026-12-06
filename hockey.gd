@@ -40,11 +40,15 @@ var cpu := [false, false]
 var difficulty := 1
 
 var pause_rect := Rect2(W - 92, MID - 40, 80, 80)
+var table_tex: Texture2D = preload("res://assets/hokey_masa.png")
+var shade_tex: Texture2D = preload("res://assets/top_golge.png")
 var pause_items := ["Devam Et", "Yeniden Başla", "Menü"]
 
 
 func _ready() -> void:
 	font = ThemeDB.fallback_font
+	center_on_screen()
+	get_viewport().size_changed.connect(center_on_screen)
 	cpu[1] = Global.vs_cpu
 	difficulty = Global.difficulty
 	reset_match()
@@ -81,10 +85,15 @@ func player_name(i: int) -> String:
 
 # ---------------------------------------------------------------- dokunma
 
+# Telefonun en-boy oranı farklıysa oyun alanı ekranın ortasında durur.
+func center_on_screen() -> void:
+	position = ((get_viewport_rect().size - Vector2(W, H)) / 2.0).floor()
+
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var t := event as InputEventScreenTouch
-		var p := t.position
+		var p := t.position - position
 		if t.pressed:
 			if state == State.OVER or paused:
 				tap_menu(p)
@@ -103,7 +112,7 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag:
 		var d := event as InputEventScreenDrag
 		if touches.has(d.index):
-			targets[touches[d.index]] = d.position
+			targets[touches[d.index]] = d.position - position
 
 
 func tap_menu(p: Vector2) -> void:
@@ -295,33 +304,25 @@ func _process(_delta: float) -> void:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(0, 0, W, H), Color("0b1220"))
-	# masa
-	draw_rect(Rect2(L - 14, TOP - 14, RT - L + 28, BOT - TOP + 28), Color("1d3a5f"))
-	draw_rect(Rect2(L, TOP, RT - L, BOT - TOP), Color("e9f2fb"))
-	var line_col := Color("3a7bd5")
-	draw_line(Vector2(L, MID), Vector2(RT, MID), Color("e03131"), 4.0)
-	draw_arc(Vector2(W / 2.0, MID), 110, 0, TAU, 64, line_col, 3.0)
-	draw_circle(Vector2(W / 2.0, MID), 8, line_col)
-	draw_arc(Vector2(W / 2.0, TOP), GOAL_W / 2.0 + 40, 0, PI, 48, line_col, 3.0)
-	draw_arc(Vector2(W / 2.0, BOT), GOAL_W / 2.0 + 40, PI, TAU, 48, line_col, 3.0)
-	# kaleler
-	draw_rect(Rect2(W / 2.0 - GOAL_W / 2.0, TOP - 14, GOAL_W, 14), Color("0b1220"))
-	draw_rect(Rect2(W / 2.0 - GOAL_W / 2.0, BOT, GOAL_W, 14), Color("0b1220"))
+	draw_rect(Rect2(-2000, -2000, W + 4000, H + 4000), Color("0a1020"))
+	draw_texture(table_tex, Vector2.ZERO)
 
 	# disk
-	draw_circle(puck + Vector2(4, 6), PUCK_R, Color(0, 0, 0, 0.2))
-	draw_circle(puck, PUCK_R, Color("111111"))
-	draw_arc(puck, PUCK_R - 6, 0, TAU, 32, Color("444444"), 3.0)
+	draw_circle(puck + Vector2(4, 7), PUCK_R, Color(0, 0, 0, 0.22))
+	draw_circle(puck, PUCK_R, Color("1a1a1a"))
+	draw_arc(puck, PUCK_R - 7, 0, TAU, 32, Color("3a3a3a"), 3.0)
+	draw_arc(puck, PUCK_R - 1.5, PI * 1.05, PI * 1.6, 16, Color(1, 1, 1, 0.35), 2.0)
 
 	# tokmaklar
 	var cols := [Color("e03131"), Color("1f6feb")]
 	for i in range(2):
 		var m: Vector2 = mallets[i]
-		draw_circle(m + Vector2(4, 6), MALLET_R, Color(0, 0, 0, 0.2))
+		draw_circle(m + Vector2(5, 8), MALLET_R, Color(0, 0, 0, 0.22))
 		draw_circle(m, MALLET_R, cols[i])
-		draw_circle(m, MALLET_R * 0.62, cols[i].darkened(0.25))
-		draw_circle(m, MALLET_R * 0.35, cols[i].lightened(0.2))
+		draw_texture_rect(shade_tex, Rect2(m - Vector2(MALLET_R, MALLET_R), Vector2(MALLET_R, MALLET_R) * 2.0), false)
+		draw_circle(m, MALLET_R * 0.55, cols[i].darkened(0.3))
+		draw_circle(m, MALLET_R * 0.42, cols[i].lightened(0.05))
+		draw_texture_rect(shade_tex, Rect2(m - Vector2(MALLET_R, MALLET_R) * 0.42, Vector2(MALLET_R, MALLET_R) * 0.84), false)
 
 	# skorlar: alttaki oyuncu düz, üstteki ters okur
 	draw_score(0, Vector2(120, MID + 70), 0.0)
@@ -357,7 +358,7 @@ func banner(title: String, sub: String) -> void:
 
 
 func overlay(title: String, sub: String, items: Array) -> void:
-	draw_rect(Rect2(0, 0, W, H), Color(0, 0, 0, 0.7))
+	draw_rect(Rect2(-2000, -2000, W + 4000, H + 4000), Color(0, 0, 0, 0.7))
 	draw_string(font, Vector2(0, 430), title, HORIZONTAL_ALIGNMENT_CENTER, W, 48, Color("f5c518"))
 	if sub != "":
 		draw_string(font, Vector2(0, 490), sub, HORIZONTAL_ALIGNMENT_CENTER, W, 30, Color.WHITE)

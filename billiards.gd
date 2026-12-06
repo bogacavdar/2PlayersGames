@@ -83,8 +83,14 @@ var pocketed: Array = []
 var shot_on_eight := false
 
 
+var table_tex: Texture2D = preload("res://assets/bilardo_masa.png")
+var shade_tex: Texture2D = preload("res://assets/top_golge.png")
+
+
 func _ready() -> void:
 	font = ThemeDB.fallback_font
+	center_on_screen()
+	get_viewport().size_changed.connect(center_on_screen)
 	pockets = [
 		Vector2(X0 - 6, Y0 - 6), Vector2(X1 + 6, Y0 - 6),
 		Vector2(X0 - 12, MIDY), Vector2(X1 + 12, MIDY),
@@ -226,6 +232,11 @@ func _notification(what: int) -> void:
 
 func pause_item_rect(i: int) -> Rect2:
 	return Rect2(150, 520 + i * 120, 420, 96)
+
+
+# Telefonun en-boy oranı farklıysa oyun alanı ekranın ortasında durur.
+func center_on_screen() -> void:
+	position = ((get_viewport_rect().size - Vector2(W, H)) / 2.0).floor()
 
 
 func pname(i: int) -> String:
@@ -641,7 +652,7 @@ func release() -> void:
 # ---------------------------------------------------------------- çizim
 
 func _draw() -> void:
-	draw_rect(Rect2(0, 0, W, H), Color("0e1a14"))
+	draw_rect(Rect2(-2000, -2000, W + 4000, H + 4000), Color("0e1a14"))
 	draw_set_transform_matrix(xf)
 	draw_table()
 	if state == State.AIM and dragging != "cue":
@@ -676,27 +687,9 @@ func draw_pause() -> void:
 
 
 func draw_table() -> void:
-	var outer := Rect2(X0 - RAIL, Y0 - RAIL, X1 - X0 + 2 * RAIL, Y1 - Y0 + 2 * RAIL)
-	draw_rect(outer.grow(6), Color("2b170a"))
-	draw_rect(outer, Color("6b3d1c"))
-	draw_rect(Rect2(X0 - 8, Y0 - 8, X1 - X0 + 16, Y1 - Y0 + 16), Color("145c33"))
-	draw_rect(Rect2(X0, Y0, X1 - X0, Y1 - Y0), Color("1d7a46"))
-	for i in range(1, 4):
-		var x := X0 + (X1 - X0) * i / 4.0
-		draw_circle(Vector2(x, Y0 - RAIL / 2), 3, Color("e8d9b0"))
-		draw_circle(Vector2(x, Y1 + RAIL / 2), 3, Color("e8d9b0"))
-	for i in range(1, 8):
-		if i == 4:
-			continue
-		var y := Y0 + (Y1 - Y0) * i / 8.0
-		draw_circle(Vector2(X0 - RAIL / 2, y), 3, Color("e8d9b0"))
-		draw_circle(Vector2(X1 + RAIL / 2, y), 3, Color("e8d9b0"))
+	draw_texture(table_tex, Vector2.ZERO)
 	if is_break:
 		draw_line(Vector2(X0, HEAD_Y), Vector2(X1, HEAD_Y), Color(1, 1, 1, 0.22), 2.0)
-	draw_circle(Vector2(MIDX, FOOT_Y), 3, Color(1, 1, 1, 0.3))
-	for pk in pockets:
-		draw_circle(pk, POCKET_R + 3, Color("1a0d05"))
-		draw_circle(pk, POCKET_R, Color.BLACK)
 
 
 func draw_ball(p: Vector2, n: int, r: float) -> void:
@@ -710,7 +703,7 @@ func draw_ball(p: Vector2, n: int, r: float) -> void:
 		draw_circle(p, r * 0.5, Color.WHITE)
 		var fs := int(r * 0.72)
 		draw_string(font, Vector2(p.x - r * 0.5, p.y + fs * 0.36), str(n), HORIZONTAL_ALIGNMENT_CENTER, r, fs, Color.BLACK)
-	draw_circle(p + Vector2(-r * 0.38, -r * 0.4), r * 0.22, Color(1, 1, 1, 0.4))
+	draw_texture_rect(shade_tex, Rect2(p - Vector2(r, r), Vector2(r, r) * 2.0), false)
 
 
 func stripe_poly(p: Vector2, r: float) -> PackedVector2Array:
@@ -765,15 +758,30 @@ func draw_aim() -> void:
 
 
 func draw_cue_stick() -> void:
+	# Konik istaka: mavi tebeşirli uç, beyaz yüksük, akçaağaç gövde, koyu kabza
 	var back := cue.pos - aim_dir * (R + 6 + power * 90.0)
-	var butt := back - aim_dir * 400.0
-	draw_line(back, butt, Color("d9b47a"), 7.0)
-	draw_line(back - aim_dir * 250.0, butt, Color("3b2412"), 9.0)
-	draw_line(back, back - aim_dir * 10.0, Color("2a6fd6"), 7.0)
+	var length := 420.0
+	var side := Vector2(-aim_dir.y, aim_dir.x)
+	var tip_w := 3.2
+	var butt_w := 7.0
+	var pts := PackedVector2Array([
+		back + side * tip_w, back - aim_dir * length + side * butt_w,
+		back - aim_dir * length - side * butt_w, back - side * tip_w])
+	draw_colored_polygon(pts, Color("e3c48f"))
+	var bpts := PackedVector2Array([
+		back - aim_dir * 250.0 + side * 5.6, back - aim_dir * length + side * butt_w,
+		back - aim_dir * length - side * butt_w, back - aim_dir * 250.0 - side * 5.6])
+	draw_colored_polygon(bpts, Color("3b2412"))
+	draw_line(back - aim_dir * 250.0 + side * 5.8, back - aim_dir * 250.0 - side * 5.8, Color("f5c518"), 4.0)
+	draw_line(back - aim_dir * 300.0 + side * 6.2, back - aim_dir * 300.0 - side * 6.2, Color("c9a227"), 2.0)
+	draw_line(back - aim_dir * 3.0 + side * tip_w, back - aim_dir * 3.0 - side * tip_w, Color("2a6fd6"), 6.0)
+	draw_line(back - aim_dir * 9.0 + side * tip_w, back - aim_dir * 9.0 - side * tip_w, Color("f4f1e8"), 6.0)
+	# parlama çizgisi
+	draw_line(back - aim_dir * 14.0 + side * 1.2, back - aim_dir * 240.0 + side * 2.6, Color(1, 1, 1, 0.25), 1.5)
 
 
 func draw_hud() -> void:
-	draw_rect(Rect2(0, 0, W, 152), Color("0b1510"))
+	draw_rect(Rect2(-2000, -2000, W + 4000, 2152), Color("0b1510"))
 	for i in range(2):
 		var rect := Rect2(20 + i * 306, 18, 294, 100)
 		var active := i == current and state != State.OVER
@@ -812,8 +820,8 @@ func draw_hud() -> void:
 
 func draw_controls() -> void:
 	# Alt panel (kamera dönünce masanın üstünü örter)
-	draw_rect(Rect2(0, 1128, W, H - 1128), Color("0b1510"))
-	draw_line(Vector2(0, 1128), Vector2(W, 1128), Color(1, 1, 1, 0.12), 2.0)
+	draw_rect(Rect2(-2000, 1128, W + 4000, 2000), Color("0b1510"))
+	draw_line(Vector2(-2000, 1128), Vector2(W + 2000, 1128), Color(1, 1, 1, 0.12), 2.0)
 
 	# Vuruş noktası: beyaz topun neresine vurulacağı
 	draw_circle(spin_center, spin_r, Color("f4f1e8"))

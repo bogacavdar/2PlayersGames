@@ -47,12 +47,16 @@ var keeper_touch := -1
 var cpu_keeper_delay := -1.0
 
 var pause_rect := Rect2(W - 86, 26, 70, 70)
+var field_tex: Texture2D = preload("res://assets/penalti_saha.png")
+var shade_tex: Texture2D = preload("res://assets/top_golge.png")
 var pause_items := ["Devam Et", "Yeniden Başla", "Menü"]
 var colors := [Color("e03131"), Color("1f6feb")]
 
 
 func _ready() -> void:
 	font = ThemeDB.fallback_font
+	center_on_screen()
+	get_viewport().size_changed.connect(center_on_screen)
 	cpu[1] = Global.vs_cpu
 	difficulty = Global.difficulty
 	reset_match()
@@ -101,19 +105,24 @@ func goals(i: int) -> int:
 
 # ---------------------------------------------------------------- dokunma
 
+# Telefonun en-boy oranı farklıysa oyun alanı ekranın ortasında durur.
+func center_on_screen() -> void:
+	position = ((get_viewport_rect().size - Vector2(W, H)) / 2.0).floor()
+
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var e := event as InputEventScreenTouch
 		if e.pressed:
-			touch_down(e.index, e.position)
+			touch_down(e.index, e.position - position)
 		else:
-			touch_up(e.index, e.position)
+			touch_up(e.index, e.position - position)
 	elif event is InputEventScreenDrag:
 		var d := event as InputEventScreenDrag
 		if d.index == swipe_touch:
-			swipe.append(d.position)
+			swipe.append(d.position - position)
 		elif d.index == keeper_touch:
-			keeper_target = clamp_keeper(d.position)
+			keeper_target = clamp_keeper(d.position - position)
 
 
 func touch_down(idx: int, p: Vector2) -> void:
@@ -320,23 +329,9 @@ func _process(_delta: float) -> void:
 
 
 func _draw() -> void:
-	# tribün
-	draw_rect(Rect2(0, 0, W, 300), Color("1b2433"))
-	for row in range(6):
-		for k in range(24):
-			var c := Color.from_hsv(fmod(k * 0.137 + row * 0.31, 1.0), 0.45, 0.55)
-			draw_circle(Vector2(18 + k * 30 + (row % 2) * 15, 150 + row * 24), 8, c)
-	# saha
-	draw_rect(Rect2(0, 260, W, H - 260), Color("2f8f46"))
-	for i in range(8):
-		if i % 2 == 0:
-			var y0 := 260.0 + i * 130.0
-			draw_rect(Rect2(0, y0, W, 130), Color("2a8240"))
-	# ceza sahası çizgileri
-	var line := Color(1, 1, 1, 0.85)
-	draw_line(Vector2(0, GROUND), Vector2(W, GROUND), line, 4.0)
-	draw_polyline(PackedVector2Array([Vector2(40, GROUND), Vector2(-10, 900), Vector2(730, 900), Vector2(680, GROUND)]), line, 4.0)
-	draw_circle(SPOT, 7, Color.WHITE)
+	draw_rect(Rect2(-2000, -2000, W + 4000, 2000 + 300), Color("12182c"))
+	draw_rect(Rect2(-2000, 300, W + 4000, 3000), Color("2f8f46"))
+	draw_texture(field_tex, Vector2.ZERO)
 	# file
 	var net := Color(1, 1, 1, 0.25)
 	draw_rect(Rect2(POST_L, BAR_Y - 40, POST_R - POST_L, GROUND - BAR_Y + 40), Color(0, 0, 0, 0.12))
@@ -385,6 +380,7 @@ func draw_ball(p: Vector2, s: float) -> void:
 	for k in range(5):
 		var a := TAU * k / 5.0 + t * 12.0
 		draw_circle(p + Vector2(cos(a), sin(a)) * BALL_R * s * 0.72, BALL_R * s * 0.18, Color("222222"))
+	draw_texture_rect(shade_tex, Rect2(p - Vector2(BALL_R, BALL_R) * s, Vector2(BALL_R, BALL_R) * 2.0 * s), false)
 
 
 func draw_keeper() -> void:
@@ -406,7 +402,7 @@ func draw_keeper() -> void:
 
 
 func draw_hud() -> void:
-	draw_rect(Rect2(0, 0, W, 120), Color(0, 0, 0, 0.55))
+	draw_rect(Rect2(-2000, -2000, W + 4000, 2120), Color(0, 0, 0, 0.55))
 	for i in range(2):
 		var y := 46.0 + i * 46.0
 		draw_circle(Vector2(26, y - 8), 9, colors[i])
@@ -432,7 +428,7 @@ func draw_hud() -> void:
 	# sıra ve ipucu
 	if state == State.READY or state == State.FLIGHT:
 		var info := "Şut: %s   ·   Kaleci: %s" % [pname(shooter), pname(keeper_player())]
-		draw_rect(Rect2(0, 1150, W, 130), Color(0, 0, 0, 0.35))
+		draw_rect(Rect2(-2000, 1150, W + 4000, 2000), Color(0, 0, 0, 0.35))
 		draw_string(font, Vector2(0, 1190), info, HORIZONTAL_ALIGNMENT_CENTER, W, 22, Color.WHITE)
 		var hint := ""
 		if not cpu[shooter]:
@@ -445,7 +441,7 @@ func draw_hud() -> void:
 
 
 func overlay(title: String, sub: String, items: Array) -> void:
-	draw_rect(Rect2(0, 0, W, H), Color(0, 0, 0, 0.7))
+	draw_rect(Rect2(-2000, -2000, W + 4000, H + 4000), Color(0, 0, 0, 0.7))
 	draw_string(font, Vector2(0, 470), title, HORIZONTAL_ALIGNMENT_CENTER, W, 48, Color("f5c518"))
 	if sub != "":
 		draw_string(font, Vector2(0, 535), sub, HORIZONTAL_ALIGNMENT_CENTER, W, 34, Color.WHITE)
