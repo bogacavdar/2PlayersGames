@@ -63,6 +63,9 @@ var pause_rect := Rect2(626, 18, 74, 100)
 var pause_items := ["Devam Et", "Yeni Oyun", "Ana Menü"]
 var paused := false
 var font: Font
+var cpu: Array = [false, false]   # bilgisayar oyuncu mu?
+var difficulty := 1
+var cpu_timer := 0.0
 
 var balls: Array = []
 var cue: Ball
@@ -96,6 +99,8 @@ func _ready() -> void:
 		Vector2(X0 - 12, MIDY), Vector2(X1 + 12, MIDY),
 		Vector2(X0 - 6, Y1 + 6), Vector2(X1 + 6, Y1 + 6),
 	]
+	cpu = [false, Global.vs_cpu]
+	difficulty = Global.difficulty
 	var resumed := false
 	if Global.continue_game:
 		resumed = load_game()
@@ -148,6 +153,7 @@ func new_game() -> void:
 	winner = -1
 	paused = false
 	message = "Açılış: %s" % pname(current)
+	cpu_timer = 1.2
 	save_game()
 
 
@@ -174,6 +180,8 @@ func save_game() -> void:
 		"ball_in_hand": ball_in_hand,
 		"aim": [aim_dir.x, aim_dir.y],
 		"message": message,
+		"cpu": cpu,
+		"difficulty": difficulty,
 		"balls": bl,
 	})
 
@@ -216,6 +224,10 @@ func load_game() -> bool:
 	dragging = ""
 	winner = -1
 	paused = false
+	var c = d.get("cpu", [false, false])
+	cpu = [bool(c[0]), bool(c[1])]
+	difficulty = clampi(int(d.get("difficulty", 1)), 0, 3)
+	cpu_timer = 1.2
 	message = "Kaldığın yerden devam. Sıra: %s" % pname(current)
 	return true
 
@@ -223,7 +235,7 @@ func load_game() -> bool:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		if state == State.OVER:
-			Global.go("res://billiards_menu.tscn")
+			go_menu()
 		else:
 			paused = not paused
 	elif what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
@@ -240,6 +252,8 @@ func center_on_screen() -> void:
 
 
 func pname(i: int) -> String:
+	if cpu[i]:
+		return "Bilgisayar"
 	return "%d. Oyuncu" % (i + 1)
 
 
@@ -282,7 +296,14 @@ func _process(delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if state != State.MOVING or paused:
+	if paused:
+		return
+	if state == State.AIM and cpu[current]:
+		cpu_timer -= delta
+		if cpu_timer <= 0.0:
+			cpu_play()
+		return
+	if state != State.MOVING:
 		return
 	var dt := delta / SUBSTEPS
 	for s in range(SUBSTEPS):
@@ -529,6 +550,7 @@ func end_shot() -> void:
 	else:
 		current = 1 - current
 		message = "Sıra: %s" % pname(current)
+	cpu_timer = 1.1
 	save_game()
 
 
@@ -537,6 +559,124 @@ func game_over(w: int, reason: String) -> void:
 	winner = w
 	message = reason
 	save_game()
+
+
+func go_menu() -> void:
+	Global.menu_game = "billiards"
+	Global.go("res://mode_menu.tscn")
+
+
+# ---------------------------------------------------------------- bilgisayar
+# Her yasal top ve her cep için "hayalet top" nişanı hesaplanır: beyaz topun
+# yolu ve hedef topun cebe giden yolu boş mu, kesme açısı ne kadar dar?
+# En iyi vuruş seçilir; zorluk düştükçe nişana daha çok hata eklenir.
+
+const CPU_AIM_ERR := [0.040, 0.022, 0.011, 0.004]   # radyan
+const CPU_PICK := [4, 3, 2, 1]                        # en iyi kaç vuruş arasından seçer
+
+
+func path_clear(a: Vector2, b: Vector2, skip: Array, clearance: float) -> bool:
+	for o in balls:
+		var ob: Ball = o
+		if not ob.active or skip.has(ob):
+			continue
+		var cp := Geometry2D.get_closest_point_to_segment(ob.pos, a, b)
+		if cp.distance_to(ob.pos) < clearance:
+			return false
+	return true
+
+
+func shot_options(from: Vector2) -> Array:
+	var opts: Array = []
+	var center := Vector2(MIDX, MIDY)
+	for o in balls:
+		var b: Ball = o
+		if not b.active or b == cue or not legal_target(b.num):
+			continue
+		for pk in pockets:
+			var pp: Vector2 = pk
+			var tp: Vector2 = pp + (center - pp).normalized() * 10.0
+			var obj_dir := (tp - b.pos).normalized()
+			var ghost := b.pos - obj_dir * 2.0 * R
+			if ghost.x < X0 + R or ghost.x > X1 - R or ghost.y < Y0 + R or ghost.y > Y1 - R:
+				continue
+			var cue_vec := ghost - from
+			var dc := cue_vec.length()
+			if dc < 1.0:
+				continue
+			var cut := absf(cue_vec.normalized().angle_to(obj_dir))
+			if cut > deg_to_rad(72.0):
+				continue
+			if not path_clear(from, ghost, [cue, b], 2.0 * R + 1.0):
+				continue
+			if not path_clear(b.pos, tp, [cue, b], 2.0 * R - 1.0):
+				continue
+			var dobj := b.pos.distance_to(tp)
+			var score := pow(cos(cut), 2.0) * 1000.0 / (dc + dobj * 1.6 + 120.0)
+			if b.num != 8:
+				var eight := find_ball(8)
+				if eight != null and eight.active and eight.pos.distance_to(b.pos) < 5.0 * R:
+					score *= 0.3
+			var pw := clampf((dc + dobj / maxf(cos(cut), 0.35)) / 1600.0 + 0.16, 0.22, 0.8)
+			opts.append({"dir": cue_vec.normalized(), "power": pw, "score": score})
+	opts.sort_custom(func(x, y): return x["score"] > y["score"])
+	return opts
+
+
+func cpu_place_cue() -> void:
+	var best_pos := cue.pos
+	var best := -1.0
+	for k in range(80):
+		var miny := HEAD_Y + R if is_break else Y0 + R
+		var p := Vector2(randf_range(X0 + R, X1 - R), randf_range(miny, Y1 - R))
+		if overlaps(p, cue):
+			continue
+		var opts := shot_options(p)
+		var sc: float = opts[0]["score"] if opts.size() > 0 else 0.0
+		if sc > best:
+			best = sc
+			best_pos = p
+	cue.pos = best_pos
+
+
+func cpu_play() -> void:
+	spin = Vector2.ZERO
+	elev = 0.0
+	if ball_in_hand and not is_break:
+		cpu_place_cue()
+	if is_break:
+		aim_dir = (Vector2(MIDX + randf_range(-5.0, 5.0), FOOT_Y) - cue.pos).normalized()
+		power = 1.0
+		shoot()
+		return
+	var opts := shot_options(cue.pos)
+	if opts.size() > 0:
+		var pick: Dictionary = opts[randi() % mini(CPU_PICK[difficulty], opts.size())]
+		aim_dir = (pick["dir"] as Vector2).rotated(randfn(0.0, CPU_AIM_ERR[difficulty]))
+		power = pick["power"]
+		# zor seviyede topu bıraktığı yere göre hafif alttan/üstten vurur
+		if difficulty >= 2:
+			spin = Vector2(0, randf_range(-0.3, 0.3))
+	else:
+		# Sokacak vuruş yoksa en yakın yasal topa düzgünce dokun (faul yapma).
+		var target: Ball = null
+		for o in balls:
+			var b: Ball = o
+			if b.active and b != cue and legal_target(b.num) and path_clear(cue.pos, b.pos, [cue, b], 2.0 * R - 2.0):
+				if target == null or cue.pos.distance_to(b.pos) < cue.pos.distance_to(target.pos):
+					target = b
+		if target == null:
+			for o in balls:
+				var b2: Ball = o
+				if b2.active and b2 != cue and legal_target(b2.num):
+					target = b2
+					break
+		if target == null:
+			aim_dir = Vector2.UP
+		else:
+			aim_dir = (target.pos - cue.pos).normalized().rotated(randfn(0.0, CPU_AIM_ERR[difficulty]))
+		power = 0.5
+	shoot()
 
 
 # ---------------------------------------------------------------- dokunma
@@ -565,13 +705,13 @@ func press(p: Vector2) -> void:
 					new_game()
 				else:
 					save_game()
-					Global.go("res://billiards_menu.tscn")
+					go_menu()
 		return
 	if state == State.OVER:
 		if restart_rect.has_point(p):
 			new_game()
 		elif over_menu_rect.has_point(p):
-			Global.go("res://billiards_menu.tscn")
+			go_menu()
 		return
 	if pause_rect.has_point(p):
 		paused = true
@@ -580,7 +720,7 @@ func press(p: Vector2) -> void:
 	if view_rect.has_point(p):
 		view_aim = not view_aim
 		return
-	if state != State.AIM:
+	if state != State.AIM or cpu[current]:
 		return
 	if p.distance_to(spin_center) < spin_r + 18.0:
 		dragging = "spin"

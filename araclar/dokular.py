@@ -311,6 +311,21 @@ def basket():
     pil.save(os.path.join(OUT, "basket_saha.png"), optimize=True)
 
 
+# ------------------------------------------------------------------ bowling salonu
+def bowling():
+    """Pistin arkasındaki salon: koyu duvar, neon şeritler, tavan ışıkları."""
+    y, x = np.mgrid[0:H, 0:W].astype(np.float32)
+    img = np.stack([14 + y * 0.012, 10 + y * 0.01, 30 + y * 0.03], -1)
+    for cx, col in ((120, (255, 60, 200)), (360, (60, 200, 255)), (600, (255, 60, 200))):
+        img += (np.exp(-(((x - cx) / 140) ** 2 + ((y - 120) / 90) ** 2)) * 0.6)[..., None] * np.array(col)
+    # neon çizgiler
+    for yy, col in ((205, (255, 70, 210)), (222, (70, 210, 255))):
+        band = np.exp(-((y - yy) / 3.0) ** 2)
+        img += band[..., None] * np.array(col) * 0.9
+    img += noise(W, H, 3, 3.0)[..., None]
+    save(img, "bowling_arka.png")
+
+
 if __name__ == "__main__":
     bilardo()
     top_golge()
@@ -318,4 +333,5 @@ if __name__ == "__main__":
     penalti()
     menu()
     basket()
+    bowling()
     print("dokular üretildi:", sorted(os.listdir(OUT)))

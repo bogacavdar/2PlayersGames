@@ -3,6 +3,22 @@ extends Control
 # bilgisayara karşı, gerekirse zorluk seçimi.
 
 const GAMES := {
+	"billiards": {
+		"title": "Bilardo",
+		"sub": "8 top · sırayla",
+		"image": "res://assets/kapak_bilardo.png",
+		"scene": "res://billiards.tscn",
+		"two_needs_diff": false,
+		"diff_label": "Bilgisayarın zorluğu",
+	},
+	"bowling": {
+		"title": "Bowling",
+		"sub": "10 frame · sırayla atış",
+		"image": "res://assets/kapak_bowling.png",
+		"scene": "res://bowling.tscn",
+		"two_needs_diff": false,
+		"diff_label": "Bilgisayarın zorluğu",
+	},
 	"hockey": {
 		"title": "Hava Hokeyi",
 		"sub": "7 gole ilk ulaşan kazanır",
@@ -46,11 +62,13 @@ func show_page(p: String) -> void:
 	Global.clear_children(self)
 	var g := info()
 	if p == "mode":
-		Global.build_menu(self, g["title"], g["sub"], [
-			["2 Kişi", func(): _choose(false), true],
-			["Bilgisayara Karşı", func(): _choose(true), true],
-			["Ana Menü", func(): Global.go("res://main_menu.tscn"), true],
-		], g["image"])
+		var items: Array = []
+		if Global.menu_game == "billiards" and Global.has_save(Global.BILLIARDS_SAVE):
+			items.append(["Devam Et", _continue_billiards, true])
+		items.append(["2 Kişi", func(): _choose(false), true])
+		items.append(["Bilgisayara Karşı", func(): _choose(true), true])
+		items.append(["Ana Menü", func(): Global.go("res://main_menu.tscn"), true])
+		Global.build_menu(self, g["title"], g["sub"], items, g["image"])
 	else:
 		var items: Array = []
 		for i in range(4):
@@ -68,9 +86,17 @@ func _choose(cpu: bool) -> void:
 		_start(false)
 
 
+func _continue_billiards() -> void:
+	Global.continue_game = true
+	Global.go("res://billiards.tscn")
+
+
 func _start(cpu: bool, diff: int = 1) -> void:
 	Global.vs_cpu = cpu
 	Global.difficulty = diff
+	if Global.menu_game == "billiards":
+		Global.continue_game = false
+		Global.delete_save(Global.BILLIARDS_SAVE)
 	Global.go(info()["scene"])
 
 
