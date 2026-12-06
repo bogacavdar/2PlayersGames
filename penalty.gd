@@ -13,7 +13,7 @@ const GROUND := 560.0       # kale çizgisi
 const SPOT := Vector2(360, 1040)
 const BALL_R := 26.0
 const KEEPER_HOME := Vector2(360, 478)
-const KEEPER_REACH := 74.0
+const KEEPER_REACH := 55.0
 
 enum State { READY, FLIGHT, RESULT, OVER }
 
@@ -205,7 +205,7 @@ func kick(target: Vector2, curve: float, ft: float) -> void:
 	t = 0.0
 	state = State.FLIGHT
 	if cpu[keeper_player()]:
-		cpu_keeper_delay = [0.32, 0.22, 0.14, 0.07][difficulty]
+		cpu_keeper_delay = [0.30, 0.27, 0.24, 0.20][difficulty]
 
 
 func ball_pos(tt: float) -> Vector2:
@@ -224,10 +224,11 @@ func _physics_process(delta: float) -> void:
 	if cpu[keeper_player()] and state == State.FLIGHT and cpu_keeper_delay >= 0.0:
 		cpu_keeper_delay -= delta
 		if cpu_keeper_delay < 0.0:
-			var err: float = [150.0, 95.0, 55.0, 25.0][difficulty]
+			var err: float = [150.0, 115.0, 85.0, 60.0][difficulty]
 			keeper_target = clamp_keeper(ball_target + Vector2(randf_range(-err, err), randf_range(-err, err) * 0.6))
 	# kaleci hareketi
-	var ks: float = [700.0, 950.0, 1200.0, 1500.0][difficulty] if cpu[keeper_player()] else 1300.0
+	# Kaleci köşelere ancak erken davranırsa yetişir.
+	var ks: float = [180.0, 210.0, 240.0, 270.0][difficulty] if cpu[keeper_player()] else 440.0
 	keeper = keeper + (keeper_target - keeper).limit_length(ks * delta)
 
 	if state == State.FLIGHT:
@@ -254,13 +255,14 @@ func cpu_kick() -> void:
 			x = randf_range(POST_L, POST_R)
 			y = BAR_Y - 40.0
 	else:
-		# zorluk arttıkça köşelere daha yakın
-		var corner: float = [0.35, 0.55, 0.75, 0.9][difficulty]
+		# Köşeye nişan alır; zorluk arttıkça köşeye daha yakın vurur.
 		var side := -1.0 if randf() < 0.5 else 1.0
-		x = 360.0 + side * randf_range(30.0, 190.0)
-		x = lerpf(x, 360.0 + side * 190.0, corner * randf())
-		y = randf_range(BAR_Y + 25.0, GROUND - 15.0)
-	var ft: float = [0.8, 0.68, 0.56, 0.47][difficulty]
+		var high := randf() < 0.6
+		var corner := Vector2(360.0 + side * 185.0, 340.0 if high else 538.0)
+		var sc: float = [110.0, 85.0, 60.0, 40.0][difficulty]
+		x = corner.x - side * randf() * sc
+		y = corner.y + (1.0 if high else -1.0) * randf() * sc * 0.6
+	var ft: float = [0.8, 0.68, 0.58, 0.5][difficulty]
 	kick(Vector2(x, y), randf_range(-60.0, 60.0), ft)
 
 

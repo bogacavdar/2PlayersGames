@@ -226,6 +226,14 @@ func step_puck(dt: float) -> void:
 				puck_v = rel + mv * 0.9
 			if puck_v.length() > MAX_PUCK:
 				puck_v = puck_v.limit_length(MAX_PUCK)
+			# Disk duvarla tokmak arasında sıkışmasın: duvar diski geri iterse
+			# tokmak geri çekilir.
+			var in_mouth := absf(puck.x - W / 2.0) < GOAL_W / 2.0
+			puck.x = clampf(puck.x, L + PUCK_R, RT - PUCK_R)
+			if not in_mouth:
+				puck.y = clampf(puck.y, TOP + PUCK_R, BOT - PUCK_R)
+			if puck.distance_to(mallets[i]) < min_d - 0.5:
+				mallets[i] = clamp_mallet(i, puck - n * min_d)
 
 
 func goal(scorer: int) -> void:
@@ -251,7 +259,8 @@ func cpu_target(i: int, _delta: float) -> Vector2:
 	# Üst yarıdaki bilgisayar (i == 1) ya da test için alt yarı (i == 0).
 	var own_goal_y := TOP if i == 1 else BOT
 	var dir_to_own := -1.0 if i == 1 else 1.0
-	var in_own_half := (puck.y < MID) if i == 1 else (puck.y > MID)
+	# Orta çizgideki disk iki tarafın da erişiminde: ikisi de saldırabilir.
+	var in_own_half := (puck.y < MID + PUCK_R + 10.0) if i == 1 else (puck.y > MID - PUCK_R - 10.0)
 	var home := Vector2(W / 2.0, own_goal_y + (110.0 if i == 1 else -110.0))
 	var opp_goal := Vector2(W / 2.0, BOT if i == 1 else TOP)
 	# Zorluk arttıkça diskin nereye gideceğini daha ileriden tahmin eder.
@@ -263,7 +272,9 @@ func cpu_target(i: int, _delta: float) -> Vector2:
 			# Hızlı gelen diski kalenin önünde karşıla.
 			return Vector2(lerpf(W / 2.0, pred.x, 0.7), home.y)
 		# Diskin arkasına geçip rakip kaleye doğru vur.
-		var attack_dir := (opp_goal - pred).normalized()
+		# Her seferinde kalenin farklı bir noktasına nişan alır.
+		var aim_x := W / 2.0 + sin(Time.get_ticks_msec() * 0.0013 + i * 2.0) * GOAL_W * 0.4
+		var attack_dir := (Vector2(aim_x, opp_goal.y) - pred).normalized()
 		var behind := pred - attack_dir * (PUCK_R + MALLET_R - 6.0)
 		var m: Vector2 = mallets[i]
 		if (m.y - pred.y) * dir_to_own < 0.0:
@@ -313,8 +324,8 @@ func _draw() -> void:
 		draw_circle(m, MALLET_R * 0.35, cols[i].lightened(0.2))
 
 	# skorlar: alttaki oyuncu düz, üstteki ters okur
-	draw_score(0, Vector2(70, MID + 70), 0.0)
-	draw_score(1, Vector2(70, MID - 70), PI)
+	draw_score(0, Vector2(120, MID + 70), 0.0)
+	draw_score(1, Vector2(120, MID - 70), PI)
 
 	# duraklat düğmesi
 	draw_rect(pause_rect, Color(0, 0, 0, 0.08))

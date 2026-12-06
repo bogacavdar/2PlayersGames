@@ -23,8 +23,8 @@ func _physics_process(_delta: float) -> void:
 		print("TEST HATASI: disk masadan kaçtı ", p)
 		get_tree().quit(1)
 		return
-	if frames % 600 == 0:
-		print("hokey ", frames / 60, " sn: skor ", game.score)
+	if frames % 1800 == 0:
+		print("hokey ", frames / 60, " sn: skor ", game.score, " disk ", game.puck.round(), " hız ", game.puck_v.round())
 	if game.state == 2:
 		print("hokey maçı bitti: ", game.score, " kazanan ", game.winner)
 		touch_test()
