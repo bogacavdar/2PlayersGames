@@ -1,0 +1,114 @@
+name: Test et ve APK derle
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: derle
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.4.1
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.4.1
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Export şablonlarını yerleştir
+        run: |
+          mkdir -v -p ~/.local/share/godot/export_templates/ ~/.config
+          mv /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable || true
+          cp -r /root/.config/godot ~/.config/ 2>/dev/null || true
+
+      - name: Projeyi içe aktar
+        run: godot --headless --import 2>&1 | tee import.log || true
+
+      - name: Menüleri aç
+        run: |
+          timeout 60 godot --headless --quit-after 120 2>&1 | tee menu.log || true
+          timeout 60 godot --headless res://billiards_menu.tscn --quit-after 120 2>&1 | tee -a menu.log || true
+
+      - name: Bilardo testi
+        run: timeout 600 godot --headless res://testler/test.tscn 2>&1 | tee test.log || true
+
+      - name: Hataları kontrol et
+        run: |
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|TEST HATASI|Invalid call|Invalid access" import.log menu.log test.log; then
+            echo "Kodda hata bulundu"; exit 1
+          fi
+          grep -q "TEST TAMAM" test.log || { echo "Test tamamlanmadı"; exit 1; }
+
+      - name: Android APK derle
+        run: |
+          mkdir -p build/android
+          godot --headless --export-debug "Android" build/android/IkiKisilikOyunlar.apk 2>&1 | tee android.log
+          ls -la build/android
+          test -s build/android/IkiKisilikOyunlar.apk
+
+      - name: Web sürümünü derle
+        continue-on-error: true
+        run: |
+          mkdir -p build/web
+          godot --headless --export-release "Web" build/web/index.html 2>&1 | tee web.log
+
+      - name: İndirme sayfası
+        run: |
+          mkdir -p build/web/indir
+          cp build/android/IkiKisilikOyunlar.apk build/web/indir/
+          cat > build/web/indir/index.html <<'HTML'
+          <!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>İki Kişilik Oyunlar - İndir</title>
+          <style>body{background:#0e1a14;color:#eee;font-family:sans-serif;text-align:center;padding:40px}
+          a{display:block;margin:18px auto;max-width:340px;padding:18px;background:#1d7a46;color:#fff;border:2px solid #f5c518;border-radius:12px;text-decoration:none;font-size:20px}</style></head><body>
+          <h1 style="color:#f5c518">İki Kişilik Oyunlar</h1>
+          <a href="IkiKisilikOyunlar.apk">Android (.apk) indir</a>
+          <a href="../">Tarayıcıda oyna</a>
+          </body></html>
+          HTML
+
+      - name: APK'yı "apk" dalına koy
+        run: |
+          mkdir -p /tmp/apkdal && cp build/android/IkiKisilikOyunlar.apk /tmp/apkdal/
+          cd /tmp/apkdal
+          git init -q -b apk
+          git config user.name "apk-botu"
+          git config user.email "apk-botu@users.noreply.github.com"
+          git add -A
+          git commit -q -m "APK ${GITHUB_SHA::7}"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" apk:apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: loglar
+          path: "*.log"
+          retention-days: 7
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
