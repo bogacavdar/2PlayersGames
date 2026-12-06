@@ -1,0 +1,357 @@
+extends Node2D
+# Hava Hokeyi — telefon masaya konur, iki oyuncu karşılıklı oynar.
+# Alt yarı 1. oyuncu, üst yarı 2. oyuncu (ya da bilgisayar). Çoklu dokunma
+# desteklenir: iki parmak aynı anda kendi tokmağını sürer. 7 gole ilk
+# ulaşan kazanır.
+
+const W := 720.0
+const H := 1280.0
+const L := 36.0          # masa sol kenarı
+const RT := 684.0        # masa sağ kenarı
+const TOP := 60.0
+const BOT := 1220.0
+const MID := (TOP + BOT) / 2.0
+const GOAL_W := 230.0
+const PUCK_R := 30.0
+const MALLET_R := 48.0
+const MAX_PUCK := 2600.0
+const PUCK_FRICTION := 0.35
+const WALL_REST := 0.9
+const SUBSTEPS := 8
+const WIN_SCORE := 7
+
+enum State { PLAY, GOAL, OVER }
+
+var font: Font
+var puck := Vector2(W / 2.0, MID)
+var puck_v := Vector2.ZERO
+var mallets: Array = [Vector2(W / 2.0, BOT - 150), Vector2(W / 2.0, TOP + 150)]
+var mallet_prev: Array = [Vector2(W / 2.0, BOT - 150), Vector2(W / 2.0, TOP + 150)]
+var mallet_v: Array = [Vector2.ZERO, Vector2.ZERO]
+var targets: Array = [Vector2(W / 2.0, BOT - 150), Vector2(W / 2.0, TOP + 150)]
+var touches := {}        # dokunma indeksi -> oyuncu
+var score: Array = [0, 0]
+var state: int = State.PLAY
+var timer := 0.0
+var last_scorer := -1
+var winner := -1
+var paused := false
+var cpu := [false, false]
+var difficulty := 1
+
+var pause_rect := Rect2(W - 92, MID - 40, 80, 80)
+var pause_items := ["Devam Et", "Yeniden Başla", "Menü"]
+
+
+func _ready() -> void:
+	font = ThemeDB.fallback_font
+	cpu[1] = Global.vs_cpu
+	difficulty = Global.difficulty
+	reset_match()
+
+
+func reset_match() -> void:
+	score = [0, 0]
+	winner = -1
+	paused = false
+	touches.clear()
+	place_puck(-1)
+	mallets = [Vector2(W / 2.0, BOT - 150), Vector2(W / 2.0, TOP + 150)]
+	mallet_prev = mallets.duplicate()
+	targets = mallets.duplicate()
+	state = State.PLAY
+
+
+func place_puck(conceded_by: int) -> void:
+	# Golü yiyen oyuncunun yarısından başlar.
+	puck_v = Vector2.ZERO
+	if conceded_by == 0:
+		puck = Vector2(W / 2.0, MID + 160)
+	elif conceded_by == 1:
+		puck = Vector2(W / 2.0, MID - 160)
+	else:
+		puck = Vector2(W / 2.0, MID)
+
+
+func player_name(i: int) -> String:
+	if cpu[i]:
+		return "Bilgisayar"
+	return "%d. Oyuncu" % (i + 1)
+
+
+# ---------------------------------------------------------------- dokunma
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var t := event as InputEventScreenTouch
+		var p := t.position
+		if t.pressed:
+			if state == State.OVER or paused:
+				tap_menu(p)
+				return
+			if pause_rect.has_point(p):
+				paused = true
+				touches.clear()
+				return
+			var who := 0 if p.y > MID else 1
+			if cpu[who]:
+				return
+			touches[t.index] = who
+			targets[who] = p
+		else:
+			touches.erase(t.index)
+	elif event is InputEventScreenDrag:
+		var d := event as InputEventScreenDrag
+		if touches.has(d.index):
+			targets[touches[d.index]] = d.position
+
+
+func tap_menu(p: Vector2) -> void:
+	if state == State.OVER:
+		if menu_rect(0).has_point(p):
+			reset_match()
+		elif menu_rect(1).has_point(p):
+			Global.go("res://mode_menu.tscn")
+		return
+	for i in range(3):
+		if menu_rect(i).has_point(p):
+			if i == 0:
+				paused = false
+			elif i == 1:
+				reset_match()
+			else:
+				Global.go("res://mode_menu.tscn")
+
+
+func menu_rect(i: int) -> Rect2:
+	return Rect2(150, 540 + i * 120, 420, 96)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if state == State.OVER:
+			Global.go("res://mode_menu.tscn")
+		else:
+			paused = not paused
+
+
+# ---------------------------------------------------------------- fizik
+
+func _physics_process(delta: float) -> void:
+	if paused or state == State.OVER:
+		return
+	if state == State.GOAL:
+		timer -= delta
+		if timer <= 0.0:
+			state = State.PLAY
+		return
+	for i in range(2):
+		if cpu[i]:
+			targets[i] = cpu_target(i, delta)
+	var dt := delta / SUBSTEPS
+	for i in range(2):
+		mallet_prev[i] = mallets[i]
+	for s in range(SUBSTEPS):
+		move_mallets(dt, delta)
+		step_puck(dt)
+		if state != State.PLAY:
+			break
+	for i in range(2):
+		mallet_v[i] = (mallets[i] - mallet_prev[i]) / delta
+
+
+func clamp_mallet(i: int, p: Vector2) -> Vector2:
+	var x := clampf(p.x, L + MALLET_R, RT - MALLET_R)
+	var y: float
+	if i == 0:
+		y = clampf(p.y, MID + MALLET_R, BOT - MALLET_R)
+	else:
+		y = clampf(p.y, TOP + MALLET_R, MID - MALLET_R)
+	return Vector2(x, y)
+
+
+func move_mallets(dt: float, _frame: float) -> void:
+	for i in range(2):
+		var target: Vector2 = clamp_mallet(i, targets[i])
+		var cur: Vector2 = mallets[i]
+		# Parmağı takip eder ama ışınlanmaz; çok hızlı darbe de sınırlı.
+		var max_step := (cpu_speed() if cpu[i] else 5200.0) * dt
+		mallets[i] = cur + (target - cur).limit_length(max_step)
+
+
+func step_puck(dt: float) -> void:
+	puck_v -= puck_v * PUCK_FRICTION * dt
+	puck += puck_v * dt
+
+	var in_goal_x := absf(puck.x - W / 2.0) < GOAL_W / 2.0 - PUCK_R * 0.3
+	# Yan duvarlar
+	if puck.x < L + PUCK_R:
+		puck.x = L + PUCK_R
+		puck_v.x = absf(puck_v.x) * WALL_REST
+	elif puck.x > RT - PUCK_R:
+		puck.x = RT - PUCK_R
+		puck_v.x = -absf(puck_v.x) * WALL_REST
+	# Üst/alt duvarlar ve kaleler
+	if puck.y < TOP + PUCK_R:
+		if in_goal_x:
+			if puck.y < TOP - PUCK_R:
+				goal(0)
+				return
+		else:
+			puck.y = TOP + PUCK_R
+			puck_v.y = absf(puck_v.y) * WALL_REST
+	elif puck.y > BOT - PUCK_R:
+		if in_goal_x:
+			if puck.y > BOT + PUCK_R:
+				goal(1)
+				return
+		else:
+			puck.y = BOT - PUCK_R
+			puck_v.y = -absf(puck_v.y) * WALL_REST
+
+	# Tokmaklar
+	for i in range(2):
+		var m: Vector2 = mallets[i]
+		var d := puck - m
+		var dist := d.length()
+		var min_d := PUCK_R + MALLET_R
+		if dist < min_d and dist > 0.001:
+			var n := d / dist
+			puck = m + n * min_d
+			var mv: Vector2 = (mallets[i] - mallet_prev[i]) / maxf(dt * SUBSTEPS, 0.0001)
+			var rel := puck_v - mv
+			var vn := rel.dot(n)
+			if vn < 0.0:
+				rel -= n * vn * 1.85
+				puck_v = rel + mv * 0.9
+			if puck_v.length() > MAX_PUCK:
+				puck_v = puck_v.limit_length(MAX_PUCK)
+
+
+func goal(scorer: int) -> void:
+	score[scorer] += 1
+	last_scorer = scorer
+	Global.vibrate(60)
+	if score[scorer] >= WIN_SCORE:
+		winner = scorer
+		state = State.OVER
+		return
+	state = State.GOAL
+	timer = 1.2
+	place_puck(1 - scorer)
+
+
+# ---------------------------------------------------------------- bilgisayar
+
+func cpu_speed() -> float:
+	return [650.0, 1000.0, 1450.0, 2000.0][difficulty]
+
+
+func cpu_target(i: int, _delta: float) -> Vector2:
+	# Üst yarıdaki bilgisayar (i == 1) ya da test için alt yarı (i == 0).
+	var own_goal_y := TOP if i == 1 else BOT
+	var dir_to_own := -1.0 if i == 1 else 1.0
+	var in_own_half := (puck.y < MID) if i == 1 else (puck.y > MID)
+	var home := Vector2(W / 2.0, own_goal_y + (110.0 if i == 1 else -110.0))
+	var opp_goal := Vector2(W / 2.0, BOT if i == 1 else TOP)
+	# Zorluk arttıkça diskin nereye gideceğini daha ileriden tahmin eder.
+	var look: float = [0.0, 0.08, 0.16, 0.24][difficulty]
+	var pred := puck + puck_v * look
+	if in_own_half:
+		var coming := puck_v.y * dir_to_own > 0.0
+		if coming and puck_v.length() > 900.0 and difficulty < 3:
+			# Hızlı gelen diski kalenin önünde karşıla.
+			return Vector2(lerpf(W / 2.0, pred.x, 0.7), home.y)
+		# Diskin arkasına geçip rakip kaleye doğru vur.
+		var attack_dir := (opp_goal - pred).normalized()
+		var behind := pred - attack_dir * (PUCK_R + MALLET_R - 6.0)
+		var m: Vector2 = mallets[i]
+		if (m.y - pred.y) * dir_to_own < 0.0:
+			# Tokmak diskin önündeyse önce yandan dolaş.
+			return Vector2(pred.x + (80.0 if m.x < pred.x else -80.0), pred.y + dir_to_own * 90.0)
+		if (pred - m).length() < PUCK_R + MALLET_R + 20.0:
+			return pred + attack_dir * 40.0
+		return behind
+	# Disk rakip yarıdaysa kaleyi savun.
+	var x := lerpf(W / 2.0, pred.x, 0.55)
+	return Vector2(x, home.y)
+
+
+# ---------------------------------------------------------------- çizim
+
+func _process(_delta: float) -> void:
+	queue_redraw()
+
+
+func _draw() -> void:
+	draw_rect(Rect2(0, 0, W, H), Color("0b1220"))
+	# masa
+	draw_rect(Rect2(L - 14, TOP - 14, RT - L + 28, BOT - TOP + 28), Color("1d3a5f"))
+	draw_rect(Rect2(L, TOP, RT - L, BOT - TOP), Color("e9f2fb"))
+	var line_col := Color("3a7bd5")
+	draw_line(Vector2(L, MID), Vector2(RT, MID), Color("e03131"), 4.0)
+	draw_arc(Vector2(W / 2.0, MID), 110, 0, TAU, 64, line_col, 3.0)
+	draw_circle(Vector2(W / 2.0, MID), 8, line_col)
+	draw_arc(Vector2(W / 2.0, TOP), GOAL_W / 2.0 + 40, 0, PI, 48, line_col, 3.0)
+	draw_arc(Vector2(W / 2.0, BOT), GOAL_W / 2.0 + 40, PI, TAU, 48, line_col, 3.0)
+	# kaleler
+	draw_rect(Rect2(W / 2.0 - GOAL_W / 2.0, TOP - 14, GOAL_W, 14), Color("0b1220"))
+	draw_rect(Rect2(W / 2.0 - GOAL_W / 2.0, BOT, GOAL_W, 14), Color("0b1220"))
+
+	# disk
+	draw_circle(puck + Vector2(4, 6), PUCK_R, Color(0, 0, 0, 0.2))
+	draw_circle(puck, PUCK_R, Color("111111"))
+	draw_arc(puck, PUCK_R - 6, 0, TAU, 32, Color("444444"), 3.0)
+
+	# tokmaklar
+	var cols := [Color("e03131"), Color("1f6feb")]
+	for i in range(2):
+		var m: Vector2 = mallets[i]
+		draw_circle(m + Vector2(4, 6), MALLET_R, Color(0, 0, 0, 0.2))
+		draw_circle(m, MALLET_R, cols[i])
+		draw_circle(m, MALLET_R * 0.62, cols[i].darkened(0.25))
+		draw_circle(m, MALLET_R * 0.35, cols[i].lightened(0.2))
+
+	# skorlar: alttaki oyuncu düz, üstteki ters okur
+	draw_score(0, Vector2(70, MID + 70), 0.0)
+	draw_score(1, Vector2(70, MID - 70), PI)
+
+	# duraklat düğmesi
+	draw_rect(pause_rect, Color(0, 0, 0, 0.08))
+	draw_rect(pause_rect, Color(0, 0, 0, 0.35), false, 2.0)
+	var c := pause_rect.get_center()
+	draw_rect(Rect2(c.x - 13, c.y - 18, 9, 36), Color("1d3a5f"))
+	draw_rect(Rect2(c.x + 4, c.y - 18, 9, 36), Color("1d3a5f"))
+
+	if state == State.GOAL:
+		var who := player_name(last_scorer)
+		banner("GOL!", "%s  %d - %d" % [who, score[0], score[1]])
+	if state == State.OVER:
+		overlay("%s kazandı!" % player_name(winner), "%d - %d" % [score[0], score[1]], ["Rövanş", "Menü"])
+	elif paused:
+		overlay("Duraklatıldı", "", pause_items)
+
+
+func draw_score(i: int, at: Vector2, rot: float) -> void:
+	draw_set_transform(at, rot, Vector2.ONE)
+	draw_string(font, Vector2(-60, 22), str(score[i]), HORIZONTAL_ALIGNMENT_CENTER, 120, 64, Color(0, 0, 0, 0.35))
+	draw_string(font, Vector2(-80, 50), player_name(i), HORIZONTAL_ALIGNMENT_CENTER, 160, 18, Color(0, 0, 0, 0.45))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func banner(title: String, sub: String) -> void:
+	draw_rect(Rect2(0, MID - 90, W, 180), Color(0, 0, 0, 0.55))
+	draw_string(font, Vector2(0, MID - 10), title, HORIZONTAL_ALIGNMENT_CENTER, W, 64, Color("f5c518"))
+	draw_string(font, Vector2(0, MID + 50), sub, HORIZONTAL_ALIGNMENT_CENTER, W, 28, Color.WHITE)
+
+
+func overlay(title: String, sub: String, items: Array) -> void:
+	draw_rect(Rect2(0, 0, W, H), Color(0, 0, 0, 0.7))
+	draw_string(font, Vector2(0, 430), title, HORIZONTAL_ALIGNMENT_CENTER, W, 48, Color("f5c518"))
+	if sub != "":
+		draw_string(font, Vector2(0, 490), sub, HORIZONTAL_ALIGNMENT_CENTER, W, 30, Color.WHITE)
+	for i in range(items.size()):
+		var r := menu_rect(i)
+		draw_rect(r, Color("1f6feb"))
+		draw_rect(r, Color.WHITE, false, 3.0)
+		draw_string(font, Vector2(r.position.x, r.position.y + 60), items[i], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 32, Color.WHITE)

@@ -5,6 +5,26 @@ const BILLIARDS_SAVE := "user://bilardo_kayit.json"
 
 var continue_game := false
 
+# Hokey ve penaltı için: hangi oyun, kime karşı, hangi zorlukta
+var menu_game := "hockey"          # "hockey" ya da "penalty"
+var vs_cpu := false
+var difficulty := 1                # 0 kolay, 1 normal, 2 zor, 3 çok zor
+const DIFFICULTY_NAMES := ["Kolay", "Normal", "Zor", "Çok Zor"]
+
+
+var vibration := true
+
+
+func vibrate(ms: int) -> void:
+	if vibration:
+		Input.vibrate_handheld(ms)
+
+
+func clear_children(n: Node) -> void:
+	for c in n.get_children():
+		n.remove_child(c)
+		c.queue_free()
+
 
 func has_save(path: String) -> bool:
 	return FileAccess.file_exists(path)

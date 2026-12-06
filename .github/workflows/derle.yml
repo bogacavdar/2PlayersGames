@@ -41,16 +41,25 @@ jobs:
         run: |
           timeout 60 godot --headless --quit-after 120 2>&1 | tee menu.log || true
           timeout 60 godot --headless res://billiards_menu.tscn --quit-after 120 2>&1 | tee -a menu.log || true
+          timeout 60 godot --headless res://mode_menu.tscn --quit-after 120 2>&1 | tee -a menu.log || true
 
       - name: Bilardo testi
         run: timeout 600 godot --headless res://testler/test.tscn 2>&1 | tee test.log || true
 
+      - name: Hava hokeyi testi
+        run: timeout 600 godot --headless --fixed-fps 60 res://testler/test_hokey.tscn 2>&1 | tee hokey.log || true
+
+      - name: Penaltı testi
+        run: timeout 600 godot --headless --fixed-fps 60 res://testler/test_penalti.tscn 2>&1 | tee penalti.log || true
+
       - name: Hataları kontrol et
         run: |
-          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|TEST HATASI|Invalid call|Invalid access" import.log menu.log test.log; then
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|TEST HATASI|Invalid call|Invalid access|Invalid get|Invalid set" import.log menu.log test.log hokey.log penalti.log; then
             echo "Kodda hata bulundu"; exit 1
           fi
-          grep -q "TEST TAMAM" test.log || { echo "Test tamamlanmadı"; exit 1; }
+          grep -q "TEST TAMAM" test.log || { echo "Bilardo testi tamamlanmadı"; exit 1; }
+          grep -q "HOKEY TEST TAMAM" hokey.log || { echo "Hokey testi tamamlanmadı"; exit 1; }
+          grep -q "PENALTI TEST TAMAM" penalti.log || { echo "Penaltı testi tamamlanmadı"; exit 1; }
 
       - name: Android APK derle
         run: |
