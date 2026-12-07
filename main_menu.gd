@@ -5,7 +5,7 @@ const GAMES := [
 	["Bilardo", "8 top · sırayla", "res://assets/kapak_bilardo.png", "res://mode_menu.tscn", "billiards", Color("1d7a46")],
 	["Hava Hokeyi", "Karşılıklı · aynı anda", "res://assets/kapak_hokey.png", "res://mode_menu.tscn", "hockey", Color("1f5fbf")],
 	["Penaltı Atışı", "Yapay zeka kaleciye karşı", "res://assets/kapak_penalti.png", "res://mode_menu.tscn", "penalty", Color("2f8f46")],
-	["Basket Atışı", "Aynı yerden sırayla atış", "res://assets/kapak_basket.png", "res://mode_menu.tscn", "basket", Color("c25a12")],
+	["Basket Atışı", "Yandan görünüm · çek ve bırak", "res://assets/kapak_basket.png", "res://mode_menu.tscn", "basket", Color("c25a12")],
 	["Bowling", "10 frame · strike ve spare", "res://assets/kapak_bowling.png", "res://mode_menu.tscn", "bowling", Color("7b3fbf")],
 ]
 

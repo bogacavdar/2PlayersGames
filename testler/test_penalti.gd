@@ -91,14 +91,20 @@ func swipe_test() -> void:
 	game.cpu = [false, true]
 	game.difficulty = 1
 	game.reset_match()
-	game.touch_down(0, Vector2(360, 1040))
-	game.swipe.append(Vector2(340, 900))
-	game.swipe.append(Vector2(300, 700))
-	game.touch_up(0, Vector2(220, 400))
+	game.touch_down(0, Vector2(250, 380))        # nişangâhı sol üst köşeye
+	game.touch_move(Vector2(220, 360))
+	game.touch_up(0, Vector2(220, 360))
+	game.touch_down(0, Vector2(360, 1040))       # topu geri çek ve bırak
+	game.touch_move(Vector2(360, 1200))
+	game.touch_up(0, Vector2(360, 1200))
 	if game.state != 1:
-		print("TEST HATASI: kaydırma şut çekmedi")
+		print("TEST HATASI: geri çekip bırakma şut çekmedi")
 		get_tree().quit(1)
 		return
-	print("parmakla şut hedefi: ", game.ball_target, " falso: ", game.ball_curve)
+	print("nişan ", game.aim, " -> şut hedefi: ", game.ball_target.round(), " uçuş ", snappedf(game.flight_time, 0.01), " sn")
+	if game.ball_target.distance_to(game.aim) > 120.0:
+		print("TEST HATASI: şut nişandan çok uzağa gitti")
+		get_tree().quit(1)
+		return
 	print("PENALTI TEST TAMAM")
 	get_tree().quit(0)

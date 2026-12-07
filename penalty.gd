@@ -128,7 +128,20 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag:
 		var d := event as InputEventScreenDrag
 		if d.index == swipe_touch:
-			swipe.append(d.position - position)
+			touch_move(d.position - position)
+
+
+# Kontroller (çizerek atış yok):
+#  - kalede nişangâhı sürükle: şutun gideceği yer
+#  - topa dokun, geriye çek ve bırak: çekme uzunluğu şutun gücü; güç arttıkça
+#    şut hızlanır ama isabet biraz azalır
+#  - alttaki Falso çubuğu topun havada ne kadar kavis çizeceğini belirler
+var touch_mode := ""
+var aim := Vector2(360, 430)
+var pull_start := Vector2.ZERO
+var pull_now := Vector2.ZERO
+var curve_set := 0.0
+var curve_rect := Rect2(170, 1238, 380, 24)
 
 
 func touch_down(idx: int, p: Vector2) -> void:
@@ -138,38 +151,57 @@ func touch_down(idx: int, p: Vector2) -> void:
 	if pause_rect.has_point(p):
 		paused = true
 		return
-	if state == State.READY and not cpu[shooter] and p.distance_to(SPOT) < 140.0 and swipe_touch == -1:
+	if state != State.READY or cpu[shooter] or swipe_touch != -1:
+		return
+	if curve_rect.grow(18).has_point(p):
 		swipe_touch = idx
-		swipe = [p]
-		swipe_t0 = Time.get_ticks_msec() / 1000.0
+		touch_mode = "curve"
+		touch_move(p)
+	elif p.distance_to(SPOT) < 120.0:
+		swipe_touch = idx
+		touch_mode = "pull"
+		pull_start = p
+		pull_now = p
+	elif p.y > 230.0 and p.y < 760.0:
+		swipe_touch = idx
+		touch_mode = "aim"
+		touch_move(p)
+
+
+func touch_move(p: Vector2) -> void:
+	if touch_mode == "aim":
+		aim = Vector2(clampf(p.x, POST_L - 50.0, POST_R + 50.0), clampf(p.y, BAR_Y - 50.0, GROUND - 12.0))
+	elif touch_mode == "pull":
+		pull_now = p
+	elif touch_mode == "curve":
+		curve_set = clampf((p.x - curve_rect.get_center().x) / (curve_rect.size.x / 2.0), -1.0, 1.0)
+		if absf(curve_set) < 0.08:
+			curve_set = 0.0
+
+
+func pull_power() -> float:
+	var u := pull_start - pull_now
+	if u.y > -10.0:
+		return 0.0
+	return clampf((u.length() - 30.0) / 220.0, 0.0, 1.0)
 
 
 func touch_up(idx: int, p: Vector2) -> void:
 	if idx != swipe_touch:
 		return
 	swipe_touch = -1
-	swipe.append(p)
-	var start: Vector2 = swipe[0]
-	var v := p - start
-	if v.length() < 70.0 or v.y > -40.0:
-		swipe.clear()
+	var mode := touch_mode
+	touch_mode = ""
+	if mode != "pull":
 		return
-	var dur := maxf(Time.get_ticks_msec() / 1000.0 - swipe_t0, 0.05)
-	var speed := v.length() / dur
-	# Parmağın çizdiği yolun düz çizgiden sapması = falso
-	var dir := v.normalized()
-	var dev := 0.0
-	for q in swipe:
-		var off: float = (q - start).cross(dir)
-		if absf(off) > absf(dev):
-			dev = off
-	var target := p
-	if target.y > GROUND - 15.0:
-		# Kaleye kadar kaydırmadıysa aynı yönde yerden giden şut.
-		var k := (start.y - (GROUND - 15.0)) / -dir.y
-		target = start + dir * k
-	var ft := clampf(lerpf(0.95, 0.42, (speed - 500.0) / 2600.0), 0.42, 0.95)
-	kick(target, clampf(-dev * 1.6, -170.0, 170.0), ft)
+	pull_now = p
+	var pw := pull_power()
+	if pw <= 0.02:
+		return
+	# güçlü şut hızlı ama biraz dağılır
+	var spread := 6.0 + pw * pw * 34.0
+	var target := aim + Vector2(randfn(0.0, spread), randfn(0.0, spread * 0.6))
+	kick(target, curve_set * 150.0, lerpf(0.95, 0.42, pw))
 
 
 func tap_menu(p: Vector2) -> void:
@@ -436,8 +468,8 @@ func _draw() -> void:
 		draw_keeper()
 		draw_ball(bp, bs)
 
-	if swipe.size() > 1:
-		draw_polyline(PackedVector2Array(swipe), Color(1, 1, 1, 0.5), 4.0)
+	if state == State.READY and not cpu[shooter]:
+		draw_aim()
 
 	draw_hud()
 
@@ -449,6 +481,31 @@ func _draw() -> void:
 		overlay("%s kazandı!" % pname(winner), "%d - %d" % [goals(0), goals(1)], ["Rövanş", "Menü"])
 	elif paused:
 		overlay("Duraklatıldı", "", pause_items)
+
+
+func draw_aim() -> void:
+	# nişangâh
+	var c := Color("ffd43b")
+	draw_arc(aim, 20, 0, TAU, 40, c, 3.0, true)
+	draw_line(aim - Vector2(30, 0), aim - Vector2(10, 0), c, 3.0)
+	draw_line(aim + Vector2(10, 0), aim + Vector2(30, 0), c, 3.0)
+	draw_line(aim - Vector2(0, 30), aim - Vector2(0, 10), c, 3.0)
+	draw_line(aim + Vector2(0, 10), aim + Vector2(0, 30), c, 3.0)
+	# topun yolu (falso dahil)
+	var d := (aim - SPOT).normalized()
+	for k in range(1, 12):
+		var tt := k / 12.0
+		var q := SPOT.lerp(aim, tt) + Vector2(-d.y, d.x) * curve_set * 150.0 * sin(PI * tt)
+		draw_circle(q, lerpf(6.0, 3.0, tt), Color(1, 1, 1, 0.55), true, -1.0, true)
+	if touch_mode == "pull":
+		var u := pull_start - pull_now
+		draw_line(SPOT, SPOT - u.limit_length(250.0), Color(1, 1, 1, 0.6), 4.0)
+		var pw := pull_power()
+		var bar := Rect2(SPOT.x + 70, SPOT.y - 130, 18, 140)
+		draw_rect(bar, Color(0, 0, 0, 0.45))
+		draw_rect(Rect2(bar.position.x, bar.end.y - bar.size.y * pw, bar.size.x, bar.size.y * pw), Color("3ddc84").lerp(Color("ff4d4d"), pw))
+		draw_rect(bar, Color(1, 1, 1, 0.6), false, 2.0)
+		draw_string(font, Vector2(bar.position.x - 20, bar.position.y - 8), "%d%%" % int(pw * 100), HORIZONTAL_ALIGNMENT_CENTER, 58, 16, Color.WHITE)
 
 
 func draw_ball(p: Vector2, s: float) -> void:
@@ -518,11 +575,18 @@ func draw_hud() -> void:
 	if state == State.READY or state == State.FLIGHT:
 		draw_rect(Rect2(-2000, 1150, W + 4000, 2000), Color(0, 0, 0, 0.35))
 		var info := "Sıra: %s   ·   Kaleci: %s" % [pname(shooter), Global.DIFFICULTY_NAMES[difficulty]]
-		draw_string(font, Vector2(0, 1190), info, HORIZONTAL_ALIGNMENT_CENTER, W, 22, Color.WHITE)
-		var hint := "Topa dokun, kaleye doğru kaydır. Eğri çizersen falso alır."
+		draw_string(font, Vector2(0, 1182), info, HORIZONTAL_ALIGNMENT_CENTER, W, 22, Color.WHITE)
+		var hint := "Kalede nişanı sürükle. Topu geri çekip bırak: çekiş = güç."
 		if cpu[shooter]:
 			hint = "Bilgisayar atıyor..."
-		draw_string(font, Vector2(0, 1228), hint, HORIZONTAL_ALIGNMENT_CENTER, W, 17, Color(1, 1, 1, 0.75))
+		draw_string(font, Vector2(0, 1212), hint, HORIZONTAL_ALIGNMENT_CENTER, W, 16, Color(1, 1, 1, 0.75))
+		if not cpu[shooter] and state == State.READY:
+			draw_rect(curve_rect, Color(1, 1, 1, 0.12))
+			draw_line(Vector2(curve_rect.get_center().x, curve_rect.position.y), Vector2(curve_rect.get_center().x, curve_rect.end.y), Color(1, 1, 1, 0.4), 2.0)
+			var kx := curve_rect.get_center().x + curve_set * curve_rect.size.x / 2.0
+			draw_circle(Vector2(kx, curve_rect.get_center().y), 14, Color("ffd43b"), true, -1.0, true)
+			draw_string(font, Vector2(curve_rect.position.x - 150, curve_rect.position.y + 19), "Falso ◀", HORIZONTAL_ALIGNMENT_RIGHT, 140, 16, Color(1, 1, 1, 0.75))
+			draw_string(font, Vector2(curve_rect.end.x + 10, curve_rect.position.y + 19), "▶", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 1, 1, 0.75))
 
 
 func overlay(title: String, sub: String, items: Array) -> void:

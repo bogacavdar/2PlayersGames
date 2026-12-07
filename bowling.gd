@@ -162,7 +162,23 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag:
 		var d := event as InputEventScreenDrag
 		if d.index == swipe_touch:
-			swipe.append(d.position - position)
+			touch_move(d.position - position)
+
+
+# Kontroller (çizerek atış yok):
+#  - topa dokun, geriye (aşağı) çek ve bırak: çekme yönünün tersi nişan,
+#    çekme uzunluğu hız; pistte topun yolu noktalarla görünür
+#  - topun yanında, pistin altında sağa-sola kaydır: başlangıç yerini değiştir
+#  - alttaki Falso çubuğu topun sonda ne kadar kıvrılacağını belirler
+var touch_mode := ""
+var pull_start := Vector2.ZERO
+var pull_now := Vector2.ZERO
+var hook_set := 0.0
+var hook_rect := Rect2(150, 1212, 420, 24)
+
+
+func ball_screen() -> Vector2:
+	return proj(ball.x, ball.y, BALL_R)
 
 
 func touch_down(idx: int, p: Vector2) -> void:
@@ -172,35 +188,62 @@ func touch_down(idx: int, p: Vector2) -> void:
 	if pause_rect.has_point(p):
 		paused = true
 		return
-	if state == State.AIM and not cpu[player] and p.y > 820.0 and swipe_touch == -1:
+	if state != State.AIM or cpu[player] or swipe_touch != -1:
+		return
+	if cam_z > -2.9:
+		cam_z = -3.0   # kamera henüz dönmediyse hemen başa al
+	if hook_rect.grow(18).has_point(p):
 		swipe_touch = idx
-		swipe = [p]
-		swipe_t0 = Time.get_ticks_msec() / 1000.0
-		# dokunulan yer topun başlangıç noktası
+		touch_mode = "hook"
+		touch_move(p)
+		return
+	if p.distance_to(ball_screen()) < 90.0:
+		swipe_touch = idx
+		touch_mode = "pull"
+		pull_start = p
+		pull_now = p
+	elif p.y > 780.0 and p.y < 1160.0:
+		swipe_touch = idx
+		touch_mode = "move"
+		touch_move(p)
+
+
+func touch_move(p: Vector2) -> void:
+	if touch_mode == "pull":
+		pull_now = p
+	elif touch_mode == "move":
 		ball.x = clampf(unproj_x(p.x, ball.y), -LANE_HALF + BALL_R + 0.02, LANE_HALF - BALL_R - 0.02)
+	elif touch_mode == "hook":
+		hook_set = clampf((p.x - hook_rect.get_center().x) / (hook_rect.size.x / 2.0), -1.0, 1.0)
+		if absf(hook_set) < 0.08:
+			hook_set = 0.0
+
+
+func pull_vector() -> Vector2:
+	return (pull_start - pull_now).limit_length(260.0)
+
+
+# çekişten atış: yön (radyan), hız (m/s)
+func pull_to_shot(u: Vector2) -> Vector2:
+	var angle := atan2(u.x, -u.y) * 0.08
+	var mps := lerpf(5.0, 10.0, clampf((u.length() - 30.0) / 230.0, 0.0, 1.0))
+	return Vector2(angle, mps)
 
 
 func touch_up(idx: int, p: Vector2) -> void:
 	if idx != swipe_touch:
 		return
 	swipe_touch = -1
-	swipe.append(p)
-	var start: Vector2 = swipe[0]
-	var v := p - start
-	if v.length() < 80.0 or v.y > -60.0:
-		swipe.clear()
+	var mode := touch_mode
+	touch_mode = ""
+	if mode != "pull":
 		return
-	var dur := maxf(Time.get_ticks_msec() / 1000.0 - swipe_t0, 0.05)
-	var speed := v.length() / dur
-	var dir := v.normalized()
-	var dev := 0.0
-	for q in swipe:
-		var off: float = (q - start).cross(dir)
-		if absf(off) > absf(dev):
-			dev = off
-	var angle := atan2(v.x, -v.y) * 0.10
-	var mps := clampf(4.5 + speed / 650.0, 5.0, 10.0)
-	roll(ball.x, angle, mps, clampf(-dev / 70.0, -1.0, 1.0))
+	pull_now = p
+	var u := pull_vector()
+	if u.length() < 30.0 or u.y > -10.0:
+		return
+	var sh := pull_to_shot(u)
+	roll(ball.x, sh.x, sh.y, hook_set)
 
 
 func tap_menu(p: Vector2) -> void:
@@ -579,8 +622,8 @@ func _draw() -> void:
 			draw_ball_at()
 		else:
 			draw_pin(it[1])
-	if swipe.size() > 1:
-		draw_polyline(PackedVector2Array(swipe), Color(1, 1, 1, 0.55), 5.0)
+	if touch_mode == "pull" and state == State.AIM:
+		draw_aim_path()
 	draw_hud()
 	if state == State.RESULT and message != "":
 		var big := message == "STRIKE!" or message == "SPARE!"
@@ -591,6 +634,30 @@ func _draw() -> void:
 		overlay(title, "%d - %d" % [total(0), total(1)], ["Rövanş", "Menü"])
 	elif paused:
 		overlay("Duraklatıldı", "", pause_items)
+
+
+# Çekerken topun pistteki yolu (lobutlara kadar değil, yolun ilk 2/3'ü)
+func draw_aim_path() -> void:
+	var u := pull_vector()
+	var b := ball_screen()
+	draw_line(b, b - u, Color(1, 1, 1, 0.55), 4.0)
+	if u.length() < 30.0 or u.y > -10.0:
+		return
+	var sh := pull_to_shot(u)
+	var p := Vector2(ball.x, 0.3)
+	var v := Vector2(sin(sh.x), cos(sh.x)) * sh.y
+	var g := false
+	var k := 0
+	while p.y < 12.5 and k < 400:
+		var r := ball_step(p, v, hook_set, g, 1.0 / 60.0)
+		p = r[0]
+		v = r[1]
+		g = r[2]
+		k += 1
+		if k % 4 == 0:
+			draw_circle(proj(p.x, p.y), maxf(px_per_m(p.y) * 0.03, 2.0), Color(1, 1, 1, 0.8), true, -1.0, true)
+	var ratio := clampf((u.length() - 30.0) / 230.0, 0.0, 1.0)
+	draw_string(font, b + Vector2(-80, 70), "Hız: %.1f m/sn" % sh.y, HORIZONTAL_ALIGNMENT_CENTER, 160, 20, Color.WHITE)
 
 
 func lane_quad(x0: float, x1: float, z0: float, z1: float) -> PackedVector2Array:
@@ -718,11 +785,18 @@ func draw_hud() -> void:
 	if state == State.AIM:
 		draw_rect(Rect2(-2000, 1170, W + 4000, 2000), Color(0, 0, 0, 0.45))
 		var info := "Frame %d · %s · %d. atış" % [mini(frame_i[player] + 1, 10), pname(player), roll_in_frame + 1]
-		draw_string(font, Vector2(0, 1206), info, HORIZONTAL_ALIGNMENT_CENTER, W, 22, colors[player].lightened(0.35))
-		var hint := "Pistin altına dokun ve yukarı kaydır. Eğri çizersen top kıvrılır."
+		draw_string(font, Vector2(0, 1198), info, HORIZONTAL_ALIGNMENT_CENTER, W, 22, colors[player].lightened(0.35))
+		var hint := "Topu tut, geri çek, bırak. Pistin altında kaydır: yer değiştir."
 		if cpu[player]:
 			hint = "Bilgisayar atıyor..."
-		draw_string(font, Vector2(0, 1242), hint, HORIZONTAL_ALIGNMENT_CENTER, W, 17, Color(1, 1, 1, 0.75))
+		draw_string(font, Vector2(0, 1268), hint, HORIZONTAL_ALIGNMENT_CENTER, W, 16, Color(1, 1, 1, 0.75))
+		if not cpu[player]:
+			draw_rect(hook_rect, Color(1, 1, 1, 0.12))
+			draw_line(Vector2(hook_rect.get_center().x, hook_rect.position.y), Vector2(hook_rect.get_center().x, hook_rect.end.y), Color(1, 1, 1, 0.4), 2.0)
+			var kx := hook_rect.get_center().x + hook_set * hook_rect.size.x / 2.0
+			draw_circle(Vector2(kx, hook_rect.get_center().y), 15, Color("f5c518"), true, -1.0, true)
+			draw_string(font, Vector2(hook_rect.position.x - 140, hook_rect.position.y + 20), "Falso ◀", HORIZONTAL_ALIGNMENT_RIGHT, 130, 16, Color(1, 1, 1, 0.75))
+			draw_string(font, Vector2(hook_rect.end.x + 10, hook_rect.position.y + 20), "▶", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1, 1, 1, 0.75))
 
 
 func roll_marks(fr: Array, tenth: bool) -> Array:

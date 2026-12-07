@@ -1,34 +1,41 @@
 extends Node2D
-# Basket Atışı — iki oyuncu (ya da oyuncu ve bilgisayar) her turda sahanın
-# rastgele bir noktasından, AYNI yerden sırayla atış yapar. 10 tur sonunda
-# çok basket atan kazanır; eşitlikte uzatma turları.
-# Atış: topu tutup geriye (potanın tersine) çek ve bırak, sapan gibi.
-# Çekme yönü nişan, çekme uzunluğu güç. Çekerken topun izleyeceği yolun
-# ilk kısmı noktalarla gösterilir.
+# Basket Atışı — yandan görünüm, yatay ekran. İki oyuncu (ya da oyuncu ve
+# bilgisayar) her turda sahanın rastgele bir noktasından, AYNI yerden sırayla
+# atar. 10 tur sonunda çok basket atan kazanır; eşitlikte uzatma turları.
+#
+# Atış: topu tut, geriye (potanın tersine) çek ve bırak — sapan gibi. Çekme
+# yönü atış açısı, çekme uzunluğu güç. Çekerken topun yolunun ilk kısmı
+# noktalarla gösterilir (fiziğin aynısıyla hesaplanır).
+#
+# Fizik: top bir daire; çemberin ön ve arka demiri ayrı ayrı çarpışan küçük
+# daireler; panya dikey bir yüzey; zemin. Basket: top aşağı inerken iki demirin
+# arasından geçerse.
 
-const W := 720.0
-const H := 1280.0
-# 3B dünya (metre): x sağ, y yukarı, z dip çizgiden sahaya doğru (oyuncuya yakın).
-const HOOP := Vector3(0.0, 3.05, 1.575)   # çember merkezi
-const RIM_R := 0.30                         # çember yarıçapı (okunur olsun diye ~1,3x)
-const TUBE_R := 0.012                       # çember demirinin kalınlığı
-const BALL_R := 0.155                       # top yarıçapı (çember/top oranı gerçeğe yakın)
-const BOARD_Z := 1.20                       # panyanın ön yüzü
-const BOARD_X := 0.90
-const BOARD_Y0 := 2.90
-const BOARD_Y1 := 3.95
-const RELEASE_H := 2.1                      # topun bırakıldığı yükseklik
-const G := 9.81
+const W := 1280.0               # yatay tasarım alanı
+const H := 720.0
+const FLOOR_Y := 650.0
+const GRAV := 1500.0
+const BALL_R := 21.0
+const RIM_Y := 330.0
+const RIM_FRONT := Vector2(1012, RIM_Y)   # çemberin oyuncuya yakın demiri
+const RIM_BACK := Vector2(1104, RIM_Y)    # panyaya bağlı arka demir
+const RIM_PT_R := 5.0
+const BOARD_X := 1122.0                    # panyanın ön yüzü
+const BOARD_TOP := 175.0
+const BOARD_BOTTOM := 362.0
+const RELEASE_Y := 470.0
+const PULL_K := 5.2                        # çekme pikseli -> hız (px/sn)
+const MAX_PULL := 300.0
 const ROUNDS := 10
 
 enum State { AIM, FLIGHT, RESULT, OVER }
 
 var font: Font
-var court_tex: Texture2D = preload("res://assets/basket_saha.png")
 var shade_tex: Texture2D = preload("res://assets/top_golge.png")
 var colors := [Color("e03131"), Color("1f6feb")]
-var pause_rect := Rect2(W - 86, 26, 70, 70)
+var pause_rect := Rect2(W - 86, 14, 70, 64)
 var pause_items := ["Devam Et", "Yeniden Başla", "Menü"]
+var k_scale := 1.0
 
 var state: int = State.AIM
 var paused := false
@@ -39,15 +46,10 @@ var round_i := 0
 var shooter := 0
 var winner := -1
 
-var spot_m := Vector2.ZERO      # (x metre, z metre)
-var spot_px := Vector2.ZERO
-var dist := 0.0
-
-# atış
-var swipe: Array = []
-var swipe_touch := -1
-var bpos := Vector3.ZERO
-var bvel := Vector3.ZERO
+var spot_x := 400.0
+var ball := Vector2.ZERO
+var vel := Vector2.ZERO
+var spin_a := 0.0
 var touched_rim := false
 var touched_board := false
 var scored := false
@@ -59,25 +61,36 @@ var result_timer := 0.0
 var cpu_timer := 0.0
 var net_wobble := 0.0
 
+var pull_start := Vector2.ZERO
+var pull_now := Vector2.ZERO
+var pulling := false
+var pull_touch := -1
+
 
 func _ready() -> void:
 	font = ThemeDB.fallback_font
-	center_on_screen()
-	get_viewport().size_changed.connect(center_on_screen)
+	DisplayServer.screen_set_orientation(DisplayServer.SCREEN_LANDSCAPE)
+	fit_to_screen()
+	get_viewport().size_changed.connect(fit_to_screen)
 	cpu[1] = Global.vs_cpu
 	difficulty = Global.difficulty
 	reset_match()
 
 
-func center_on_screen() -> void:
-	position = ((get_viewport_rect().size - Vector2(W, H)) / 2.0).floor()
+func _exit_tree() -> void:
+	DisplayServer.screen_set_orientation(DisplayServer.SCREEN_PORTRAIT)
 
 
-# Saha metresi -> ekran (araclar/dokular.py b_proj ile aynı)
-func proj(xm: float, zm: float) -> Vector2:
-	var y := 480.0 + zm * 95.0 - zm * zm * 2.0
-	var s := 55.0 + zm * 7.0
-	return Vector2(360.0 + xm * s, y)
+# 1280x720 tasarım alanını ekrana sığdır (yatay telefonda tam ekran)
+func fit_to_screen() -> void:
+	var vs := get_viewport_rect().size
+	k_scale = minf(vs.x / W, vs.y / H)
+	scale = Vector2(k_scale, k_scale)
+	position = ((vs - Vector2(W, H) * k_scale) / 2.0).floor()
+
+
+func to_local_pt(p: Vector2) -> Vector2:
+	return (p - position) / k_scale
 
 
 func reset_match() -> void:
@@ -88,43 +101,39 @@ func reset_match() -> void:
 	new_round()
 
 
-func first_shooter(r: int) -> int:
-	return r % 2
-
-
 func new_round() -> void:
-	pick_spot()
-	shooter = first_shooter(round_i)
+	# Turlar ilerledikçe nokta uzaklaşma eğiliminde
+	var f := minf(round_i / 9.0, 1.0)
+	spot_x = randf_range(lerpf(640.0, 420.0, f), lerpf(860.0, 600.0, f))
+	if randf() < 0.25:
+		spot_x = randf_range(200.0, 360.0)   # arada bir çok uzaktan
+	shooter = round_i % 2
 	new_shot()
-
-
-func pick_spot() -> void:
-	# Turlar ilerledikçe uzaklık artma eğiliminde; her seferinde farklı yer.
-	for k in range(200):
-		var lo := lerpf(2.2, 4.0, minf(round_i / 9.0, 1.0))
-		var hi := lerpf(4.5, 7.6, minf(round_i / 9.0, 1.0))
-		var d := randf_range(lo, hi)
-		var phi := deg_to_rad(randf_range(-78.0, 78.0))
-		var m := Vector2(d * sin(phi), HOOP.z + d * cos(phi))
-		var p := proj(m.x, m.y)
-		if p.x > 70.0 and p.x < 650.0 and m.y > 0.7 and m.y < 8.7:
-			spot_m = m
-			spot_px = p
-			dist = d
-			return
-	spot_m = Vector2(0, HOOP.z + 4.6)
-	spot_px = proj(spot_m.x, spot_m.y)
-	dist = 4.6
 
 
 func new_shot() -> void:
 	state = State.AIM
+	ball = release_point()
+	vel = Vector2.ZERO
 	t = 0.0
 	age = 0.0
 	outcome = ""
-	swipe.clear()
-	swipe_touch = -1
-	cpu_timer = 1.0
+	miss_hint = ""
+	touched_rim = false
+	touched_board = false
+	scored = false
+	pulling = false
+	pull_touch = -1
+	cpu_timer = 1.1
+
+
+func release_point() -> Vector2:
+	return Vector2(spot_x, RELEASE_Y)
+
+
+func distance_m() -> float:
+	# 1 m ≈ 105 px (çember ortasına yatay uzaklık)
+	return ((RIM_FRONT.x + RIM_BACK.x) / 2.0 - spot_x) / 105.0
 
 
 func pname(i: int) -> String:
@@ -147,13 +156,13 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var e := event as InputEventScreenTouch
 		if e.pressed:
-			touch_down(e.index, e.position - position)
+			touch_down(e.index, to_local_pt(e.position))
 		else:
-			touch_up(e.index, e.position - position)
+			touch_up(e.index, to_local_pt(e.position))
 	elif event is InputEventScreenDrag:
 		var d := event as InputEventScreenDrag
-		if d.index == swipe_touch:
-			swipe[1] = d.position - position
+		if d.index == pull_touch:
+			pull_now = to_local_pt(d.position)
 
 
 func touch_down(idx: int, p: Vector2) -> void:
@@ -163,170 +172,119 @@ func touch_down(idx: int, p: Vector2) -> void:
 	if pause_rect.has_point(p):
 		paused = true
 		return
-	if state == State.AIM and not cpu[shooter] and p.distance_to(ball_screen_aim()) < 130.0 and swipe_touch == -1:
-		swipe_touch = idx
-		swipe = [p, p]
+	if state == State.AIM and not cpu[shooter] and pull_touch == -1 and p.distance_to(release_point()) < 140.0:
+		pull_touch = idx
+		pulling = true
+		pull_start = p
+		pull_now = p
 
 
 func touch_up(idx: int, p: Vector2) -> void:
-	if idx != swipe_touch:
+	if idx != pull_touch:
 		return
-	swipe_touch = -1
-	var start: Vector2 = swipe[0]
-	var u := start - p
-	swipe.clear()
-	if u.length() < 30.0 or u.y > -10.0:
+	pull_touch = -1
+	pulling = false
+	pull_now = p
+	var u := pull_vector()
+	if u.length() < 25.0 or u.x <= 0.0:
 		return
-	shoot_v(launch_velocity(u))
+	shoot(u * PULL_K)
 
 
-const MAX_PULL := 400.0
+func pull_vector() -> Vector2:
+	return (pull_start - pull_now).limit_length(MAX_PULL)
 
 
-# Ne kadar çekmek gerekir (mesafeye göre)
-func needed_pull() -> float:
-	return 70.0 + dist * 32.0
+# ---------------------------------------------------------------- atış ve fizik
 
-
-func release_point() -> Vector3:
-	return Vector3(spot_m.x, RELEASE_H, spot_m.y)
-
-
-# Çemberin ortasına düşecek "kusursuz" atış hızı
-func ideal_velocity() -> Vector3:
-	var p0 := release_point()
-	var target := HOOP + Vector3(0, 0, 0.03)
-	var tt := 0.75 + dist * 0.075
-	return (target - p0 + Vector3(0, 0.5 * G * tt * tt, 0)) / tt
-
-
-# Çekme vektörü -> fırlatma hızı: yön sapması yatayda döndürür, güç farkı hızı ölçekler
-func launch_velocity(u: Vector2) -> Vector3:
-	u = u.limit_length(MAX_PULL)
-	var ideal_ang := (RIM_SCREEN() - ball_screen_aim()).angle()
-	var dth := angle_difference(ideal_ang, u.angle()) * 0.35
-	var v := ideal_velocity()
-	var hv := Vector2(v.x, v.z).rotated(-dth)
-	var k := 1.0 + (u.length() / needed_pull() - 1.0) * 0.22
-	return Vector3(hv.x, v.y, hv.y) * k
-
-
-func RIM_SCREEN() -> Vector2:
-	return w2s(HOOP)
-
-
-func ball_screen_aim() -> Vector2:
-	return w2s(release_point())
-
-
-func tap_menu(p: Vector2) -> void:
-	if state == State.OVER:
-		if menu_rect(0).has_point(p):
-			reset_match()
-		elif menu_rect(1).has_point(p):
-			Global.go("res://mode_menu.tscn")
-		return
-	for i in range(3):
-		if menu_rect(i).has_point(p):
-			if i == 0:
-				paused = false
-			elif i == 1:
-				reset_match()
-			else:
-				Global.go("res://mode_menu.tscn")
-
-
-func menu_rect(i: int) -> Rect2:
-	return Rect2(150, 600 + i * 120, 420, 96)
-
-
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if state == State.OVER:
-			Global.go("res://mode_menu.tscn")
-		else:
-			paused = not paused
-
-
-# ---------------------------------------------------------------- atış
-
-func shoot_v(v: Vector3) -> void:
-	bpos = release_point()
-	bvel = v
+func shoot(v: Vector2) -> void:
+	ball = release_point()
+	vel = v
+	t = 0.0
 	touched_rim = false
 	touched_board = false
 	scored = false
 	miss_hint = ""
-	outcome = ""
-	t = 0.0
 	state = State.FLIGHT
 
 
-func made() -> bool:
-	return scored
+# Çember ortasına belirli açıyla düşecek hız (bilgisayar ve testler için)
+func ideal_velocity(angle_deg: float) -> Vector2:
+	var target := Vector2((RIM_FRONT.x + RIM_BACK.x) / 2.0, RIM_Y)
+	var p0 := release_point()
+	var dx := target.x - p0.x
+	var dy := p0.y - target.y          # yukarı pozitif
+	var th := deg_to_rad(angle_deg)
+	var denom := 2.0 * cos(th) * cos(th) * (dx * tan(th) - dy)
+	if denom <= 0.0:
+		return Vector2(600, -900)
+	var sp := sqrt(GRAV * dx * dx / denom)
+	return Vector2(cos(th), -sin(th)) * sp
 
 
 func cpu_shoot() -> void:
-	var sp: float = [0.10, 0.07, 0.045, 0.028][difficulty]
-	var sa: float = [3.2, 2.2, 1.4, 0.8][difficulty]
-	var ideal_ang := (RIM_SCREEN() - ball_screen_aim()).angle()
-	var u := Vector2.from_angle(ideal_ang + deg_to_rad(randfn(0.0, sa))) * needed_pull() * (1.0 + randfn(0.0, sp) + (dist - 4.0) * 0.004 * randf())
-	shoot_v(launch_velocity(u))
+	var sa: float = [3.0, 2.0, 1.3, 0.8][difficulty]       # açı hatası (derece)
+	var ss: float = [0.035, 0.024, 0.016, 0.010][difficulty]  # hız hatası (oran)
+	var ang := randf_range(50.0, 58.0)
+	var v := ideal_velocity(ang)
+	v = v.rotated(deg_to_rad(randfn(0.0, sa))) * (1.0 + randfn(0.0, ss))
+	shoot(v)
 
 
-# ---------------------------------------------------------------- fizik
-# Top bir küre; çember yatay bir halka (simit), panya dikey bir yüzey, zemin.
+func collide_point(c: Vector2, r: float, rest: float) -> bool:
+	var d := ball - c
+	var dist := d.length()
+	var md := BALL_R + r
+	if dist >= md or dist < 0.0001:
+		return false
+	var n := d / dist
+	ball = c + n * md
+	var vn := vel.dot(n)
+	if vn < 0.0:
+		var vt := vel - n * vn
+		vel = vt * 0.88 - n * vn * rest
+		spin_a += vt.length() * 0.002
+	return true
+
 
 func physics(dt: float) -> void:
-	bvel.y -= G * dt
-	var prev := bpos
-	bpos += bvel * dt
-	# basket: top yukarıdan aşağı çember düzleminden halkanın içinden geçti
-	if not scored and prev.y >= HOOP.y and bpos.y < HOOP.y and bvel.y < 0.0:
-		var hd := Vector2(bpos.x - HOOP.x, bpos.z - HOOP.z).length()
-		if hd < RIM_R - BALL_R * 0.35:
+	var prev := ball
+	vel.y += GRAV * dt
+	ball += vel * dt
+	spin_a += vel.x * dt * 0.02
+	# basket: top aşağı inerken iki demirin arasından geçti
+	if not scored and prev.y < RIM_Y and ball.y >= RIM_Y and vel.y > 0.0:
+		if ball.x > RIM_FRONT.x + RIM_PT_R and ball.x < RIM_BACK.x - RIM_PT_R:
 			scored = true
 			net_wobble = 1.0
 		elif miss_hint == "":
-			# atış yönüne göre: ileri-geri kısa/uzun, yana sağ/sol
-			var dirh := Vector2(HOOP.x - spot_m.x, HOOP.z - spot_m.y).normalized()
-			var m := Vector2(bpos.x - HOOP.x, bpos.z - HOOP.z)
-			var along := m.dot(dirh)
-			var side := m.dot(Vector2(-dirh.y, dirh.x))
-			if absf(along) > absf(side):
-				miss_hint = "Uzun gitti" if along > 0.0 else "Kısa kaldı"
-			else:
-				miss_hint = "Sağa kaçtı" if side > 0.0 else "Sola kaçtı"
-	# çember: halkadaki en yakın noktaya göre küre çarpışması
-	var rel := Vector2(bpos.x - HOOP.x, bpos.z - HOOP.z)
-	if rel.length() > 0.0001:
-		var rp := rel.normalized() * RIM_R
-		var q := Vector3(HOOP.x + rp.x, HOOP.y, HOOP.z + rp.y)
-		var d := bpos - q
-		var dist_q := d.length()
-		var md := BALL_R + TUBE_R
-		if dist_q < md and dist_q > 0.0001:
-			var n := d / dist_q
-			bpos = q + n * md
-			var vn := bvel.dot(n)
-			if vn < 0.0:
-				var vt := bvel - n * vn
-				bvel = vt * 0.82 - n * vn * 0.55
-				touched_rim = true
-	# panya: ön yüz düzlemi
-	if bpos.z - BALL_R < BOARD_Z and bpos.z > BOARD_Z - 0.2 and absf(bpos.x) < BOARD_X and bpos.y > BOARD_Y0 - BALL_R * 0.5 and bpos.y < BOARD_Y1 and bvel.z < 0.0:
-		bpos.z = BOARD_Z + BALL_R
-		bvel.z = -bvel.z * 0.62
-		bvel.x *= 0.85
-		bvel.y *= 0.9
+			miss_hint = "Kısa kaldı" if ball.x < RIM_FRONT.x else "Uzun gitti"
+	# çember demirleri
+	if collide_point(RIM_FRONT, RIM_PT_R, 0.55):
+		touched_rim = true
+	if collide_point(RIM_BACK, RIM_PT_R, 0.55):
+		touched_rim = true
+	# panya (ön yüz + alt köşe)
+	if ball.x + BALL_R > BOARD_X and ball.x < BOARD_X + 14.0 and ball.y > BOARD_TOP and ball.y < BOARD_BOTTOM and vel.x > 0.0:
+		ball.x = BOARD_X - BALL_R
+		vel.x = -vel.x * 0.62
+		vel.y *= 0.92
 		touched_board = true
-	# zemin
-	if bpos.y < BALL_R:
-		bpos.y = BALL_R
-		if bvel.y < 0.0:
-			bvel.y = -bvel.y * 0.68
-		bvel.x *= 0.92
-		bvel.z *= 0.92
+	if collide_point(Vector2(BOARD_X + 5.0, BOARD_BOTTOM), 5.0, 0.5):
+		touched_board = true
+	# file: basket olunca topu yavaşlatır
+	if scored and ball.y > RIM_Y and ball.y < RIM_Y + 70.0:
+		vel *= 0.94
+		vel.x = lerpf(vel.x, ((RIM_FRONT.x + RIM_BACK.x) / 2.0 - ball.x) * 4.0, 0.1)
+	# zemin ve duvarlar
+	if ball.y > FLOOR_Y - BALL_R:
+		ball.y = FLOOR_Y - BALL_R
+		if vel.y > 0.0:
+			vel.y = -vel.y * 0.62
+		vel.x *= 0.9
+	if ball.x > W - BALL_R:
+		ball.x = W - BALL_R
+		vel.x = -absf(vel.x) * 0.5
 
 
 func _physics_process(delta: float) -> void:
@@ -336,23 +294,22 @@ func _physics_process(delta: float) -> void:
 
 
 func step(delta: float) -> void:
-	net_wobble = maxf(net_wobble - delta * 2.0, 0.0)
+	net_wobble = maxf(net_wobble - delta * 1.8, 0.0)
 	if state == State.AIM and cpu[shooter]:
 		cpu_timer -= delta
 		if cpu_timer <= 0.0:
 			cpu_shoot()
 	elif state == State.FLIGHT:
 		t += delta
-		var n := 10
-		for k in range(n):
-			physics(delta / n)
-		var resting := bpos.y <= BALL_R + 0.01 and absf(bvel.y) < 0.6
-		var gone := bpos.z > 9.5 or absf(bpos.x) > 7.0
-		var settled_after_score := scored and bpos.y < 1.2
-		if t > 4.0 or resting or gone or settled_after_score:
+		for k in range(10):
+			physics(delta / 10.0)
+		var resting := ball.y >= FLOOR_Y - BALL_R - 1.0 and absf(vel.y) < 120.0
+		if t > 4.0 or resting or (scored and ball.y > RIM_Y + 120.0) or ball.x < -60.0:
 			finish_shot()
 	elif state == State.RESULT:
 		age += delta
+		for k in range(4):
+			physics(delta / 4.0)
 		result_timer -= delta
 		if result_timer <= 0.0:
 			next_turn()
@@ -374,7 +331,7 @@ func finish_shot() -> void:
 		outcome = miss_hint if miss_hint != "" else "Kısa kaldı"
 	state = State.RESULT
 	age = 0.0
-	result_timer = 1.5
+	result_timer = 1.4
 	results[shooter].append(scored)
 	Global.vibrate(70 if scored else 30)
 
@@ -383,7 +340,6 @@ func next_turn() -> void:
 	var a: int = results[0].size()
 	var b: int = results[1].size()
 	if a == b:
-		# tur bitti
 		round_i += 1
 		if round_i >= ROUNDS and baskets(0) != baskets(1):
 			winner = 0 if baskets(0) > baskets(1) else 1
@@ -395,163 +351,193 @@ func next_turn() -> void:
 		new_shot()
 
 
+func made() -> bool:
+	return scored
+
+
+func tap_menu(p: Vector2) -> void:
+	if state == State.OVER:
+		if menu_rect(0).has_point(p):
+			reset_match()
+		elif menu_rect(1).has_point(p):
+			Global.go("res://mode_menu.tscn")
+		return
+	for i in range(3):
+		if menu_rect(i).has_point(p):
+			if i == 0:
+				paused = false
+			elif i == 1:
+				reset_match()
+			else:
+				Global.go("res://mode_menu.tscn")
+
+
+func menu_rect(i: int) -> Rect2:
+	return Rect2(W / 2.0 - 210, 270 + i * 110, 420, 90)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if state == State.OVER:
+			Global.go("res://mode_menu.tscn")
+		else:
+			paused = not paused
+
+
 # ---------------------------------------------------------------- çizim
 
 func _process(_delta: float) -> void:
 	queue_redraw()
 
 
-func w2s(p: Vector3) -> Vector2:
-	var g := proj(p.x, p.z)
-	return g + Vector2(0, -p.y * (55.0 + p.z * 7.0))
-
-
-func scale_at(z: float) -> float:
-	return 55.0 + z * 7.0
-
-
-func ball_world() -> Vector3:
-	if state == State.AIM:
-		return release_point()
-	return bpos
-
-
 func _draw() -> void:
-	draw_rect(Rect2(-2000, -2000, W + 4000, 2300), Color("10131d"))
-	draw_rect(Rect2(-2000, 300, W + 4000, 3000), Color("a8743f"))
-	draw_texture(court_tex, Vector2.ZERO)
+	# salon: duvar, seyirci, parke
+	draw_rect(Rect2(-3000, -3000, W + 6000, 3000 + FLOOR_Y), Color("161a2b"))
+	for row in range(6):
+		var yy := 120.0 + row * 34.0
+		draw_rect(Rect2(-3000, yy, W + 6000, 34), Color(0.12 + row * 0.012, 0.13 + row * 0.012, 0.2 + row * 0.015))
+		for k in range(-10, 70):
+			var xx := k * 22.0 + (row % 2) * 11.0
+			var c: Color = [Color("c0392b"), Color("2e86de"), Color("f1c40f"), Color("ecf0f1"), Color("27ae60")][(k * 7 + row * 3 + 100) % 5]
+			draw_circle(Vector2(xx, yy + 20), 8, c.darkened(0.45 - row * 0.04))
+			draw_circle(Vector2(xx, yy + 8), 5, Color(0.75, 0.6, 0.45).darkened(0.45 - row * 0.04))
+	draw_rect(Rect2(-3000, 324, W + 6000, 12), Color("0f1220"))
+	draw_rect(Rect2(-3000, 336, W + 6000, FLOOR_Y - 336), Color("1c2138"))
+	draw_rect(Rect2(-3000, FLOOR_Y, W + 6000, 3000), Color("c98d4e"))
+	for k in range(-20, 80):
+		draw_line(Vector2(k * 40.0, FLOOR_Y), Vector2(k * 40.0 - 30.0, H + 200), Color(0, 0, 0, 0.08), 2.0)
+	draw_line(Vector2(-3000, FLOOR_Y), Vector2(W + 3000, FLOOR_Y), Color(1, 1, 1, 0.25), 3.0)
+	# üç sayı çizgisi işareti
+	draw_line(Vector2(380, FLOOR_Y), Vector2(380, FLOOR_Y + 30), Color.WHITE, 4.0)
 
-	# atış noktası
+	# atış noktası ve oyuncu
 	var col: Color = colors[shooter]
-	draw_set_transform(spot_px, 0.0, Vector2(1.0, 0.35))
-	draw_circle(Vector2.ZERO, 46, Color(col, 0.35))
-	draw_arc(Vector2.ZERO, 46, 0, TAU, 40, col, 5.0)
+	draw_set_transform(Vector2(spot_x, FLOOR_Y + 4), 0.0, Vector2(1.0, 0.25))
+	draw_circle(Vector2.ZERO, 46, Color(col, 0.45), true, -1.0, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	draw_string(font, spot_px + Vector2(-80, 46), "%.1f m" % dist, HORIZONTAL_ALIGNMENT_CENTER, 160, 22, Color.WHITE)
+	draw_player(spot_x, col)
+	draw_string(font, Vector2(spot_x - 80, FLOOR_Y + 52), "%.1f m" % distance_m(), HORIZONTAL_ALIGNMENT_CENTER, 160, 24, Color.WHITE)
 
-	# pota: direk ve panya (3B modelden çizilir, çarpışmayla birebir)
-	var pole_top := w2s(Vector3(0, BOARD_Y0 - 0.1, BOARD_Z - 0.35))
-	var pole_bot := proj(0, BOARD_Z - 0.35)
-	draw_line(pole_bot, pole_top, Color("3a3f4a"), 10.0)
-	var b0 := w2s(Vector3(-BOARD_X, BOARD_Y1, BOARD_Z))
-	var b1 := w2s(Vector3(BOARD_X, BOARD_Y0, BOARD_Z))
-	var board := Rect2(b0, b1 - b0)
-	draw_rect(board, Color(1, 1, 1, 0.88))
-	draw_rect(board, Color("c8ccd4"), false, 4.0)
-	var s0 := w2s(Vector3(-0.30, 3.50, BOARD_Z))
-	var s1 := w2s(Vector3(0.30, 3.06, BOARD_Z))
-	draw_rect(Rect2(s0, s1 - s0), Color("e03131"), false, 3.0)
-	draw_line(w2s(Vector3(0, 3.05, BOARD_Z)), w2s(HOOP + Vector3(0, 0, -RIM_R)), Color("b0381a"), 3.0)
+	# pota direği ve panya
+	draw_rect(Rect2(BOARD_X + 60, 300, 22, FLOOR_Y - 300), Color("3a3f4a"))
+	draw_line(Vector2(BOARD_X + 14, 300), Vector2(BOARD_X + 70, 300), Color("3a3f4a"), 10.0)
+	draw_rect(Rect2(BOARD_X, BOARD_TOP, 14, BOARD_BOTTOM - BOARD_TOP), Color("e8ecf2"))
+	draw_rect(Rect2(BOARD_X, BOARD_TOP, 14, BOARD_BOTTOM - BOARD_TOP), Color("9aa3b2"), false, 2.0)
+	draw_line(Vector2(BOARD_X, RIM_Y - 70), Vector2(BOARD_X, RIM_Y), Color("e03131"), 4.0)
 
-	# çemberin arka yarısı, top, file, çemberin ön yarısı (derinlik sırası)
-	draw_rim(false)
-	var bw := ball_world()
-	var bp := w2s(bw)
-	var br := BALL_R * scale_at(bw.z)
-	var shadow := proj(bw.x, bw.z)
-	draw_set_transform(shadow, 0.0, Vector2(1.0, 0.3))
-	draw_circle(Vector2.ZERO, br * 1.1, Color(0, 0, 0, clampf(0.35 - bw.y * 0.06, 0.08, 0.35)), true, -1.0, true)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	draw_basketball(bp, br)
-	draw_net()
-	draw_rim(true)
+	# arka demir ve bağlantı (topun arkasında)
+	draw_line(RIM_BACK, Vector2(BOARD_X, RIM_Y), Color("c2410c"), 6.0)
+	draw_circle(RIM_BACK, RIM_PT_R, Color("c2410c"), true, -1.0, true)
+	draw_net_back()
 
-	if swipe.size() == 2 and state == State.AIM:
+	# top
+	if state != State.OVER or true:
+		draw_ball(ball)
+
+	# file ön kısmı ve ön demir (topun önünde)
+	draw_net_front()
+	draw_line(RIM_FRONT, RIM_BACK, Color("ff6a1a"), 5.0)
+	draw_circle(RIM_FRONT, RIM_PT_R + 1, Color("ff6a1a"), true, -1.0, true)
+
+	if pulling and state == State.AIM:
 		draw_aim_guide()
 
 	draw_hud()
 	if state == State.RESULT:
-		var good := made()
-		draw_rect(Rect2(-2000, 640, W + 4000, 120), Color(0, 0, 0, 0.5))
-		draw_string(font, Vector2(0, 718), outcome, HORIZONTAL_ALIGNMENT_CENTER, W, 44, Color("f5c518") if good else Color.WHITE)
+		var good := scored
+		draw_rect(Rect2(-3000, 150, W + 6000, 90), Color(0, 0, 0, 0.5))
+		draw_string(font, Vector2(0, 212), outcome, HORIZONTAL_ALIGNMENT_CENTER, W, 44, Color("f5c518") if good else Color.WHITE)
 	if state == State.OVER:
 		overlay("%s kazandı!" % pname(winner), "%d - %d basket" % [baskets(0), baskets(1)], ["Rövanş", "Menü"])
 	elif paused:
 		overlay("Duraklatıldı", "", pause_items)
 
 
-# Çekerken: lastik çizgisi, güç göstergesi ve topun yolunun ilk %65'i
+func draw_player(x: float, col: Color) -> void:
+	# basit oyuncu silüeti: top elindeyken kollar yukarıda
+	var body := col.darkened(0.15)
+	var skin := Color("c68e5f")
+	draw_line(Vector2(x - 14, FLOOR_Y), Vector2(x - 8, FLOOR_Y - 80), Color("20232e"), 12.0)
+	draw_line(Vector2(x + 14, FLOOR_Y), Vector2(x + 8, FLOOR_Y - 80), Color("20232e"), 12.0)
+	draw_rect(Rect2(x - 22, FLOOR_Y - 160, 44, 84), body)
+	draw_string(font, Vector2(x - 22, FLOOR_Y - 104), str(shooter + 1), HORIZONTAL_ALIGNMENT_CENTER, 44, 30, Color.WHITE)
+	draw_circle(Vector2(x, FLOOR_Y - 182), 18, skin, true, -1.0, true)
+	var hand := release_point() + Vector2(0, BALL_R) if state == State.AIM else Vector2(x + 30, FLOOR_Y - 190)
+	draw_line(Vector2(x - 18, FLOOR_Y - 150), hand + Vector2(-10, 0), skin, 9.0)
+	draw_line(Vector2(x + 18, FLOOR_Y - 150), hand + Vector2(10, 0), skin, 9.0)
+
+
+func draw_ball(p: Vector2) -> void:
+	draw_set_transform(Vector2(p.x, FLOOR_Y + 2), 0.0, Vector2(1.0, 0.25))
+	draw_circle(Vector2.ZERO, BALL_R * clampf(1.0 - (FLOOR_Y - p.y) / 900.0, 0.4, 1.0), Color(0, 0, 0, 0.3), true, -1.0, true)
+	draw_set_transform(p, spin_a, Vector2.ONE)
+	draw_circle(Vector2.ZERO, BALL_R, Color("e8731c"), true, -1.0, true)
+	var seam := Color("3b1d08")
+	draw_line(Vector2(-BALL_R, 0), Vector2(BALL_R, 0), seam, 2.0)
+	draw_line(Vector2(0, -BALL_R), Vector2(0, BALL_R), seam, 2.0)
+	draw_arc(Vector2(-BALL_R * 1.35, 0), BALL_R * 0.95, -0.75, 0.75, 12, seam, 2.0, true)
+	draw_arc(Vector2(BALL_R * 1.35, 0), BALL_R * 0.95, PI - 0.75, PI + 0.75, 12, seam, 2.0, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	draw_texture_rect(shade_tex, Rect2(p - Vector2(BALL_R, BALL_R), Vector2(BALL_R, BALL_R) * 2.0), false, Color(1, 1, 1, 0.6))
+
+
+func net_points(f: float) -> Array:
+	var sway := sin(Time.get_ticks_msec() * 0.03) * 6.0 * net_wobble
+	var cx := (RIM_FRONT.x + RIM_BACK.x) / 2.0 + sway * f
+	var half := lerpf((RIM_BACK.x - RIM_FRONT.x) / 2.0, 26.0, f)
+	var y := RIM_Y + f * 70.0 + net_wobble * 10.0 * f
+	return [Vector2(cx - half, y), Vector2(cx + half, y)]
+
+
+func draw_net_back() -> void:
+	var col := Color(1, 1, 1, 0.35)
+	for k in range(1, 6):
+		var a: Array = net_points(k / 5.0)
+		draw_line(a[0], a[1], col, 1.2)
+
+
+func draw_net_front() -> void:
+	var col := Color(1, 1, 1, 0.85)
+	var prev: Array = net_points(0.0)
+	for k in range(1, 6):
+		var cur: Array = net_points(k / 5.0)
+		draw_line(prev[0], cur[1], col, 1.5)
+		draw_line(prev[1], cur[0], col, 1.5)
+		draw_line(prev[0], cur[0], col, 1.5)
+		draw_line(prev[1], cur[1], col, 1.5)
+		prev = cur
+
+
+# Çekerken: lastik çizgisi, güç çubuğu ve topun yolunun ilk kısmı
 func draw_aim_guide() -> void:
-	var start: Vector2 = swipe[0]
-	var u: Vector2 = (start - swipe[1]).limit_length(MAX_PULL)
-	var ball0 := ball_screen_aim()
-	draw_line(ball0, ball0 - u * 0.5, Color(1, 1, 1, 0.6), 4.0)
-	if u.length() < 30.0 or u.y > -10.0:
+	var u := pull_vector()
+	var b0 := release_point()
+	draw_line(b0, b0 - u, Color(1, 1, 1, 0.55), 4.0)
+	draw_circle(b0 - u, 8, Color(1, 1, 1, 0.55), true, -1.0, true)
+	if u.length() < 25.0 or u.x <= 0.0:
 		return
-	# fiziğin aynısıyla yolun ilk kısmını hesapla (çarpışmasız)
-	var p := release_point()
-	var v := launch_velocity(u)
-	var total := 0.75 + dist * 0.075
-	var steps := 14
-	for k in range(1, steps + 1):
-		var tt := total * 0.62 * k / steps
-		var q := p + v * tt + Vector3(0, -0.5 * G * tt * tt, 0)
-		var f := float(k) / steps
-		draw_circle(w2s(q), lerpf(6.0, 3.0, f), Color(1, 1, 1, lerpf(0.9, 0.3, f)), true, -1.0, true)
+	var v := u * PULL_K
+	for k in range(1, 15):
+		var tt := k * 0.045
+		var q := b0 + v * tt + Vector2(0, 0.5 * GRAV * tt * tt)
+		var f := float(k) / 14.0
+		draw_circle(q, lerpf(7.0, 3.0, f), Color(1, 1, 1, lerpf(0.95, 0.3, f)), true, -1.0, true)
 	var ratio := u.length() / MAX_PULL
-	var bar := Rect2(ball0.x + 46, ball0.y - 120, 16, 140)
+	var bar := Rect2(b0.x - 70, b0.y - 70, 16, 140)
 	draw_rect(bar, Color(0, 0, 0, 0.45))
 	draw_rect(Rect2(bar.position.x, bar.end.y - bar.size.y * ratio, bar.size.x, bar.size.y * ratio), Color("3ddc84").lerp(Color("ff4d4d"), ratio))
 	draw_rect(bar, Color(1, 1, 1, 0.6), false, 2.0)
 	draw_string(font, Vector2(bar.position.x - 20, bar.position.y - 8), "%d%%" % int(ratio * 100), HORIZONTAL_ALIGNMENT_CENTER, 56, 16, Color.WHITE)
-
-
-func draw_rim(front: bool) -> void:
-	var pts := PackedVector2Array()
-	var a0 := 0.0 if front else PI
-	for i in range(33):
-		var a := a0 + PI * i / 32.0
-		pts.append(w2s(HOOP + Vector3(cos(a) * RIM_R, 0, sin(a) * RIM_R)))
-	draw_polyline(pts, Color("ff6a1a") if front else Color("c2410c"), 4.0, true)
-
-
-func draw_net() -> void:
-	var w := sin(Time.get_ticks_msec() * 0.03) * 0.03 * net_wobble
-	var n := 14
-	var col := Color(1, 1, 1, 0.75)
-	var rings: Array = []
-	for k in range(4):
-		var f := k / 3.0
-		var r := RIM_R * lerpf(1.0, 0.6, f)
-		var y := HOOP.y - f * 0.42 - net_wobble * 0.05 * f
-		var ring := PackedVector2Array()
-		for i in range(n):
-			var a := TAU * i / n
-			ring.append(w2s(Vector3(HOOP.x + cos(a) * r + w * f, y, HOOP.z + sin(a) * r)))
-		rings.append(ring)
-	for i in range(n):
-		var a := TAU * i / n
-		if sin(a) < -0.2:
-			continue
-		var line := PackedVector2Array()
-		for k in range(4):
-			line.append(rings[k][i])
-		draw_polyline(line, col, 1.3, true)
-	for k in range(1, 4):
-		var ring: PackedVector2Array = rings[k]
-		var front := PackedVector2Array()
-		for i in range(n / 2 + 1):
-			front.append(ring[i % n])
-		draw_polyline(front, col, 1.2, true)
-
-
-func draw_basketball(p: Vector2, r: float) -> void:
-	draw_circle(p, r, Color("e8731c"))
-	var seam := Color("3b1d08")
-	var w := maxf(r * 0.07, 1.0)
-	draw_line(p + Vector2(-r, 0), p + Vector2(r, 0), seam, w)
-	draw_line(p + Vector2(0, -r), p + Vector2(0, r), seam, w)
-	draw_arc(p + Vector2(-r * 1.35, 0), r * 0.95, -0.75, 0.75, 12, seam, w)
-	draw_arc(p + Vector2(r * 1.35, 0), r * 0.95, PI - 0.75, PI + 0.75, 12, seam, w)
-	draw_texture_rect(shade_tex, Rect2(p - Vector2(r, r), Vector2(r, r) * 2.0), false)
+	var ang := rad_to_deg(atan2(-u.y, u.x))
+	draw_string(font, Vector2(bar.position.x - 20, bar.end.y + 22), "%d°" % int(round(ang)), HORIZONTAL_ALIGNMENT_CENTER, 56, 16, Color.WHITE)
 
 
 func draw_hud() -> void:
-	draw_rect(Rect2(-2000, -2000, W + 4000, 2120), Color(0, 0, 0, 0.6))
+	draw_rect(Rect2(-3000, -3000, W + 6000, 3000 + 92), Color(0, 0, 0, 0.6))
 	for i in range(2):
-		var y := 46.0 + i * 46.0
-		draw_circle(Vector2(26, y - 8), 9, colors[i])
-		draw_string(font, Vector2(44, y), pname(i), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color.WHITE)
+		var y := 36.0 + i * 40.0
+		draw_circle(Vector2(26, y - 7), 8, colors[i], true, -1.0, true)
+		draw_string(font, Vector2(42, y), pname(i), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
 		var rs: Array = results[i]
 		var first: int = maxi(0, rs.size() - ROUNDS)
 		for k in range(ROUNDS):
@@ -559,31 +545,30 @@ func draw_hud() -> void:
 			var c := Color(1, 1, 1, 0.18)
 			if idx < rs.size():
 				c = Color("3ddc84") if rs[idx] else Color("ff4d4d")
-			draw_circle(Vector2(206 + k * 24, y - 8), 9, c)
-		draw_string(font, Vector2(456, y), str(baskets(i)), HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color("f5c518"))
+			draw_circle(Vector2(200 + k * 24, y - 7), 8, c, true, -1.0, true)
+		draw_string(font, Vector2(452, y), str(baskets(i)), HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color("f5c518"))
 	var rt := "Tur %d/%d" % [mini(round_i + 1, ROUNDS), ROUNDS] if round_i < ROUNDS else "Uzatma"
-	draw_string(font, Vector2(500, 60), rt, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 1, 1, 0.75))
+	draw_string(font, Vector2(520, 36), rt, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 1, 1, 0.75))
+	if state == State.AIM or state == State.FLIGHT:
+		draw_string(font, Vector2(520, 76), "Atış: %s" % pname(shooter), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, colors[shooter].lightened(0.35))
+		var hint := "Topu tut, geriye çek ve bırak"
+		if cpu[shooter]:
+			hint = "Bilgisayar atıyor..."
+		draw_string(font, Vector2(760, 76), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, 0.7))
 	draw_rect(pause_rect, Color(1, 1, 1, 0.08))
 	draw_rect(pause_rect, Color(1, 1, 1, 0.4), false, 2.0)
 	var c2 := pause_rect.get_center()
 	draw_rect(Rect2(c2.x - 12, c2.y - 16, 8, 32), Color.WHITE)
 	draw_rect(Rect2(c2.x + 4, c2.y - 16, 8, 32), Color.WHITE)
-	if state == State.AIM or state == State.FLIGHT:
-		draw_rect(Rect2(-2000, 1170, W + 4000, 2000), Color(0, 0, 0, 0.4))
-		draw_string(font, Vector2(0, 1206), "Atış: %s" % pname(shooter), HORIZONTAL_ALIGNMENT_CENTER, W, 24, colors[shooter].lightened(0.3))
-		var hint := "Topu tut, geriye çek ve bırak. Noktalar topun yolunu gösterir."
-		if cpu[shooter]:
-			hint = "Bilgisayar atıyor..."
-		draw_string(font, Vector2(0, 1242), hint, HORIZONTAL_ALIGNMENT_CENTER, W, 17, Color(1, 1, 1, 0.75))
 
 
 func overlay(title: String, sub: String, items: Array) -> void:
-	draw_rect(Rect2(-2000, -2000, W + 4000, H + 4000), Color(0, 0, 0, 0.7))
-	draw_string(font, Vector2(0, 470), title, HORIZONTAL_ALIGNMENT_CENTER, W, 48, Color("f5c518"))
+	draw_rect(Rect2(-3000, -3000, W + 6000, H + 6000), Color(0, 0, 0, 0.7))
+	draw_string(font, Vector2(0, 170), title, HORIZONTAL_ALIGNMENT_CENTER, W, 48, Color("f5c518"))
 	if sub != "":
-		draw_string(font, Vector2(0, 535), sub, HORIZONTAL_ALIGNMENT_CENTER, W, 34, Color.WHITE)
+		draw_string(font, Vector2(0, 230), sub, HORIZONTAL_ALIGNMENT_CENTER, W, 32, Color.WHITE)
 	for i in range(items.size()):
 		var r := menu_rect(i)
 		draw_rect(r, Color("c25a12"))
 		draw_rect(r, Color.WHITE, false, 3.0)
-		draw_string(font, Vector2(r.position.x, r.position.y + 60), items[i], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 32, Color.WHITE)
+		draw_string(font, Vector2(r.position.x, r.position.y + 58), items[i], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 32, Color.WHITE)

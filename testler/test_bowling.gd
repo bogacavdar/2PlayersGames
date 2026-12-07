@@ -44,13 +44,28 @@ func _ready() -> void:
 		get_tree().quit(1)
 		return
 	# --- parmakla atış
+	# geri çekip bırakma: düz geri çekiş ortaya gitmeli
+	game.cpu = [false, false]
 	game.reset_match()
-	game.touch_down(0, Vector2(360, 900))
-	game.swipe.append(Vector2(362, 700))
-	game.swipe_t0 -= 0.25
-	game.touch_up(0, Vector2(364, 500))
+	game.touch_down(0, Vector2(200, 1000))      # pistin altında kaydır: yer değiştir
+	game.touch_move(Vector2(420, 1000))
+	game.touch_up(0, Vector2(420, 1000))
+	print("top başlangıç x: ", snappedf(game.ball.x, 0.01))
+	game.ball.x = 0.0
+	var b: Vector2 = game.ball_screen()
+	game.touch_down(0, b)
+	game.touch_up(0, b + Vector2(0, 220))
 	if game.state != 1:
-		print("TEST HATASI: kaydırma atış yapmadı")
+		print("TEST HATASI: geri çekip bırakma atış yapmadı")
+		get_tree().quit(1)
+		return
+	var g2 := 0
+	while game.state != 3 and g2 < 600:
+		game.step(1.0 / 60.0)
+		g2 += 1
+	print("düz geri çekiş: ", game.rolls[0][0], " lobut")
+	if game.rolls[0][0] < 5:
+		print("TEST HATASI: düz çekiş ortaya gitmedi")
 		get_tree().quit(1)
 		return
 	# --- bilgisayar maçları
