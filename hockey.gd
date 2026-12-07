@@ -190,20 +190,29 @@ func move_mallets(dt: float, _frame: float) -> void:
 
 
 var stuck_time := 0.0
+var stuck_anchor := Vector2.ZERO
+var cpu_retreat: Array = [0.0, 0.0]
 
 
-# Gerçek masada hava diski kımıldatır: duvar dibinde duran disk masanın
-# ortasına doğru hafifçe itilir, böylece kimse onu sıkıştıramaz.
+# Disk duvar dibinde aynı küçük alanda kalıyorsa (dursa da, tokmakla duvar
+# arasında sekip dursa da) takılmış sayılır: gerçek masadaki hava akımı gibi
+# ortaya doğru itilir, bilgisayar da bir an geri çekilip yol verir.
 func air_nudge(delta: float) -> void:
-	var near_wall := puck.x < L + PUCK_R + 40.0 or puck.x > RT - PUCK_R - 40.0 or puck.y < TOP + PUCK_R + 40.0 or puck.y > BOT - PUCK_R - 40.0
-	if puck_v.length() < 70.0 and near_wall:
+	for i in range(2):
+		cpu_retreat[i] = maxf(cpu_retreat[i] - delta, 0.0)
+	var near_wall := puck.x < L + PUCK_R + 60.0 or puck.x > RT - PUCK_R - 60.0 or puck.y < TOP + PUCK_R + 60.0 or puck.y > BOT - PUCK_R - 60.0
+	if near_wall and puck.distance_to(stuck_anchor) < 50.0:
 		stuck_time += delta
 	else:
+		stuck_anchor = puck
 		stuck_time = 0.0
-	if stuck_time > 1.2:
-		var c := Vector2(W / 2.0, MID + (-200.0 if puck.y < MID else 200.0))
-		puck_v = (c - puck).normalized() * 380.0
+	if stuck_time > 1.0:
+		var c := Vector2(W / 2.0, MID + (-180.0 if puck.y < MID else 180.0))
+		puck_v = (c - puck).normalized() * 520.0
 		stuck_time = 0.0
+		stuck_anchor = puck
+		var side := 1 if puck.y < MID else 0
+		cpu_retreat[side] = 0.6
 
 
 func step_puck(dt: float) -> void:
@@ -283,6 +292,8 @@ func cpu_speed() -> float:
 
 
 func cpu_target(i: int, _delta: float) -> Vector2:
+	if cpu_retreat[i] > 0.0:
+		return Vector2(W / 2.0, TOP + 120.0 if i == 1 else BOT - 120.0)
 	# Üst yarıdaki bilgisayar (i == 1) ya da test için alt yarı (i == 0).
 	var own_goal_y := TOP if i == 1 else BOT
 	var dir_to_own := -1.0 if i == 1 else 1.0

@@ -44,16 +44,19 @@ var corner_frames := 0
 
 func corner_test() -> void:
 	# Ekran görüntüsündeki durum: disk sağ üst köşede, bilgisayar yanında.
-	for k in range(4):
-		var pos: Vector2 = [Vector2(654, 90), Vector2(66, 90), Vector2(654, 1190), Vector2(360, 90)][k]
+	# son iki durum: telefondaki ekran görüntüsü — tokmak diskin hemen yanında
+	var cases := [[Vector2(654, 90), Vector2(580, 200), 2], [Vector2(66, 90), Vector2(580, 200), 2], [Vector2(654, 1190), Vector2(580, 200), 2], [Vector2(360, 90), Vector2(580, 200), 2], [Vector2(654, 90), Vector2(611, 155), 1], [Vector2(654, 90), Vector2(611, 155), 3], [Vector2(66, 90), Vector2(109, 155), 0]]
+	for k in range(cases.size()):
+		var pos: Vector2 = cases[k][0]
 		game.reset_match()
 		game.cpu = [true, true]
+		game.difficulty = cases[k][2]
 		game.puck = pos
 		game.puck_v = Vector2.ZERO
-		game.mallets[1] = Vector2(580, 200)
+		game.mallets[1] = cases[k][1]
 		game.mallets[0] = Vector2(580, 1100)
 		var moved := false
-		for f in range(60 * 5):
+		for f in range(60 * 3):
 			game._physics_process(1.0 / 60.0)
 			if game.puck.distance_to(pos) > 150.0 or game.state != 0:
 				moved = true
