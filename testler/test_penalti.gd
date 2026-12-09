@@ -106,5 +106,14 @@ func swipe_test() -> void:
 		print("TEST HATASI: şut nişandan çok uzağa gitti")
 		get_tree().quit(1)
 		return
+	# yeni atışta nişan ve falso sıfırlanmalı
+	game.aim = Vector2(200, 340)
+	game.curve_set = 0.8
+	game.new_kick()
+	if game.aim != Vector2(360, 430) or game.curve_set != 0.0:
+		print("TEST HATASI: yeni atışta ayarlar sıfırlanmadı")
+		get_tree().quit(1)
+		return
+	print("yeni atışta nişan ve falso sıfırlanıyor")
 	print("PENALTI TEST TAMAM")
 	get_tree().quit(0)

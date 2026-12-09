@@ -56,6 +56,10 @@ var keeper := KEEPER_HOME
 var keeper_target := KEEPER_HOME
 var keeper_delay := -1.0
 var idle_t := 0.0
+var idle_x := 360.0           # şuttan önce kalecinin kale çizgisinde gezindiği yer
+var idle_change := 0.0
+var guessed := false          # şut anında bir köşeye erkenden atladı mı
+const K_GUESS := [0.30, 0.24, 0.18, 0.12]   # erken tahmin olasılığı (zorluğa göre)
 
 var pause_rect := Rect2(W - 86, 26, 70, 70)
 var field_tex: Texture2D = preload("res://assets/penalti_saha.png")
@@ -100,6 +104,16 @@ func new_kick() -> void:
 	ball_target = SPOT
 	cpu_timer = 1.1
 	result_age = 0.0
+	# her atışta şutçunun ayarları sıfırlanır
+	aim = Vector2(360, 430)
+	curve_set = 0.0
+	touch_mode = ""
+	pull_start = Vector2.ZERO
+	pull_now = Vector2.ZERO
+	# kaleci yeniden hazır duruşa
+	idle_change = 0.0
+	idle_x = KEEPER_HOME.x
+	guessed = false
 
 
 func pname(i: int) -> String:
@@ -242,6 +256,12 @@ func kick(target: Vector2, curve: float, ft: float) -> void:
 	t = 0.0
 	state = State.FLIGHT
 	keeper_delay = k_delay[difficulty]
+	# bazen kaleci şutu beklemeden bir köşeye erken atlar (doğru da olabilir yanlış da)
+	guessed = randf() < K_GUESS[difficulty]
+	if guessed:
+		var side := -1.0 if randf() < 0.5 else 1.0
+		keeper_target = Vector2(KEEPER_HOME.x + side * randf_range(110.0, 190.0), randf_range(BAR_Y + 40.0, KEEPER_HOME.y))
+		keeper_delay = -1.0
 
 
 func ball_pos(tt: float) -> Vector2:
@@ -257,7 +277,9 @@ func ball_scale(tt: float) -> float:
 # Kalecinin duruşu: yana uçtukça yatar, yükseldikçe kolları açılır.
 func keeper_lean() -> float:
 	var lift := keeper_lift()
-	return clampf((keeper.x - KEEPER_HOME.x) / 200.0, -1.0, 1.0) * 1.25 * (1.0 - lift * 0.45)
+	if state == State.READY:
+		return clampf((keeper.x - idle_x) / 120.0, -0.2, 0.2)   # adım atarken hafif eğilir
+	return clampf((keeper.x - KEEPER_HOME.x) / 170.0, -1.0, 1.0) * 1.4 * (1.0 - lift * 0.4)
 
 
 func keeper_lift() -> float:
@@ -268,15 +290,25 @@ func keeper_lift() -> float:
 func keeper_parts() -> Dictionary:
 	var lift := keeper_lift()
 	var k := KEEPER_SCALE
+	# hazır duruşta kollar yana açık ve hafifçe sallanır; uçarken iki kol da
+	# başın üstünden uçtuğu yöne uzanır (vücutla birlikte döner)
+	var stretch := clampf(absf(keeper_lean()) / 0.9 + lift * 0.6, 0.0, 1.0)
+	var wave := sin(idle_t * 6.0) * 6.0 * (1.0 - stretch) if state == State.READY else 0.0
 	var hand_y := (-92.0 + lift * 40.0) * k
+	var open_l := Vector2(-74 * k, hand_y + wave * k)
+	var open_r := Vector2(74 * k, hand_y - wave * k)
+	var up_l := Vector2(-16 * k, -128 * k)
+	var up_r := Vector2(16 * k, -128 * k)
+	var hl := open_l.lerp(up_l, stretch)
+	var hr := open_r.lerp(up_r, stretch)
 	return {
 		"body": Rect2(-28 * k, -52 * k, 56 * k, 84 * k),
 		"legs": Rect2(-26 * k, 30 * k, 52 * k, 52 * k),
 		"head": [Vector2(0, -72 * k), 21.0 * k],
-		"arm_l": [Vector2(-28 * k, -42 * k), Vector2(-74 * k, hand_y)],
-		"arm_r": [Vector2(28 * k, -42 * k), Vector2(74 * k, hand_y)],
-		"glove_l": [Vector2(-74 * k, hand_y), 14.0 * k],
-		"glove_r": [Vector2(74 * k, hand_y), 14.0 * k],
+		"arm_l": [Vector2(-28 * k, -42 * k), hl],
+		"arm_r": [Vector2(28 * k, -42 * k), hr],
+		"glove_l": [hl, 14.0 * k],
+		"glove_r": [hr, 14.0 * k],
 	}
 
 
@@ -323,17 +355,23 @@ func step(delta: float) -> void:
 		if cpu_timer <= 0.0:
 			cpu_kick()
 	# kaleci
+	idle_t += delta
 	if state == State.READY:
-		# şuttan önce yerinde hafifçe sallanır
-		idle_t += delta
-		keeper_target = KEEPER_HOME + Vector2(sin(idle_t * 2.2) * 14.0, 0)
+		# şuttan önce kale çizgisinde sağa-sola adım atar, yerinde zıplar
+		idle_change -= delta
+		if idle_change <= 0.0:
+			idle_change = randf_range(0.5, 1.2)
+			idle_x = KEEPER_HOME.x + randf_range(-60.0, 60.0)
+		keeper_target = Vector2(idle_x, KEEPER_HOME.y)
 	elif state == State.FLIGHT and keeper_delay >= 0.0:
 		keeper_delay -= delta
 		if keeper_delay < 0.0:
 			var err: float = k_error[difficulty]
 			var guess := ball_target + Vector2(randf_range(-err, err), randf_range(-err, err) * 0.6)
 			keeper_target = Vector2(clampf(guess.x, POST_L - 10.0, POST_R + 10.0), clampf(guess.y, BAR_Y + 30.0, KEEPER_HOME.y))
-	if state != State.RESULT:
+	if state == State.READY:
+		keeper += (keeper_target - keeper).limit_length(150.0 * delta)
+	elif state != State.RESULT:
 		keeper += (keeper_target - keeper).limit_length(k_speed[difficulty] * delta)
 
 	if state == State.FLIGHT:
@@ -528,7 +566,8 @@ func draw_keeper() -> void:
 	draw_set_transform(keeper + Vector2(8, 11), keeper_lean(), Vector2.ONE)
 	var shadow := Color(0, 0, 0, 0.18)
 	draw_rect(parts["body"], shadow)
-	draw_set_transform(keeper, keeper_lean(), Vector2.ONE)
+	var hop := Vector2(0, -absf(sin(idle_t * 7.0)) * 6.0) if state == State.READY else Vector2.ZERO
+	draw_set_transform(keeper + hop, keeper_lean(), Vector2.ONE)
 	var k := KEEPER_SCALE
 	var legs: Rect2 = parts["legs"]
 	draw_rect(Rect2(legs.position, Vector2(legs.size.x * 0.42, legs.size.y)), Color("1b1b1b"))

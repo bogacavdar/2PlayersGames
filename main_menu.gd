@@ -7,6 +7,7 @@ const GAMES := [
 	["Penaltı Atışı", "Yapay zeka kaleciye karşı", "res://assets/kapak_penalti.png", "res://mode_menu.tscn", "penalty", Color("2f8f46")],
 	["Basket Atışı", "Yandan görünüm · çek ve bırak", "res://assets/kapak_basket.png", "res://mode_menu.tscn", "basket", Color("c25a12")],
 	["Bowling", "10 frame · strike ve spare", "res://assets/kapak_bowling.png", "res://mode_menu.tscn", "bowling", Color("7b3fbf")],
+	["Tetris", "8 mod · iki kişi ve bilgisayara karşı", "res://assets/kapak_tetris.png", "res://tetris.tscn", "", Color("b264f0")],
 ]
 
 
@@ -18,7 +19,7 @@ func _ready() -> void:
 
 func make_card(g: Array) -> Control:
 	var card := Button.new()
-	card.custom_minimum_size = Vector2(0, 190)
+	card.custom_minimum_size = Vector2(0, 150)
 	var accent: Color = g[5]
 	card.add_theme_stylebox_override("normal", Global.style_box(Color(0, 0, 0, 0.35), accent, 26, 3))
 	card.add_theme_stylebox_override("hover", Global.style_box(Color(0, 0, 0, 0.25), Global.GOLD, 26, 4))

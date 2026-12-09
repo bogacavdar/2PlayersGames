@@ -391,24 +391,7 @@ func _process(_delta: float) -> void:
 
 
 func _draw() -> void:
-	# salon: duvar, seyirci, parke
-	draw_rect(Rect2(-3000, -3000, W + 6000, 3000 + FLOOR_Y), Color("161a2b"))
-	for row in range(6):
-		var yy := 120.0 + row * 34.0
-		draw_rect(Rect2(-3000, yy, W + 6000, 34), Color(0.12 + row * 0.012, 0.13 + row * 0.012, 0.2 + row * 0.015))
-		for k in range(-10, 70):
-			var xx := k * 22.0 + (row % 2) * 11.0
-			var c: Color = [Color("c0392b"), Color("2e86de"), Color("f1c40f"), Color("ecf0f1"), Color("27ae60")][(k * 7 + row * 3 + 100) % 5]
-			draw_circle(Vector2(xx, yy + 20), 8, c.darkened(0.45 - row * 0.04))
-			draw_circle(Vector2(xx, yy + 8), 5, Color(0.75, 0.6, 0.45).darkened(0.45 - row * 0.04))
-	draw_rect(Rect2(-3000, 324, W + 6000, 12), Color("0f1220"))
-	draw_rect(Rect2(-3000, 336, W + 6000, FLOOR_Y - 336), Color("1c2138"))
-	draw_rect(Rect2(-3000, FLOOR_Y, W + 6000, 3000), Color("c98d4e"))
-	for k in range(-20, 80):
-		draw_line(Vector2(k * 40.0, FLOOR_Y), Vector2(k * 40.0 - 30.0, H + 200), Color(0, 0, 0, 0.08), 2.0)
-	draw_line(Vector2(-3000, FLOOR_Y), Vector2(W + 3000, FLOOR_Y), Color(1, 1, 1, 0.25), 3.0)
-	# üç sayı çizgisi işareti
-	draw_line(Vector2(380, FLOOR_Y), Vector2(380, FLOOR_Y + 30), Color.WHITE, 4.0)
+	draw_arena()
 
 	# atış noktası ve oyuncu
 	var col: Color = colors[shooter]
@@ -418,26 +401,25 @@ func _draw() -> void:
 	draw_player(spot_x, col)
 	draw_string(font, Vector2(spot_x - 80, FLOOR_Y + 52), "%.1f m" % distance_m(), HORIZONTAL_ALIGNMENT_CENTER, 160, 24, Color.WHITE)
 
-	# pota direği ve panya
-	draw_rect(Rect2(BOARD_X + 60, 300, 22, FLOOR_Y - 300), Color("3a3f4a"))
-	draw_line(Vector2(BOARD_X + 14, 300), Vector2(BOARD_X + 70, 300), Color("3a3f4a"), 10.0)
-	draw_rect(Rect2(BOARD_X, BOARD_TOP, 14, BOARD_BOTTOM - BOARD_TOP), Color("e8ecf2"))
-	draw_rect(Rect2(BOARD_X, BOARD_TOP, 14, BOARD_BOTTOM - BOARD_TOP), Color("9aa3b2"), false, 2.0)
-	draw_line(Vector2(BOARD_X, RIM_Y - 70), Vector2(BOARD_X, RIM_Y), Color("e03131"), 4.0)
+	# pota: direk (pedli), kol, cam panya, şut saati
+	draw_stanchion()
+	draw_backboard()
 
-	# arka demir ve bağlantı (topun arkasında)
-	draw_line(RIM_BACK, Vector2(BOARD_X, RIM_Y), Color("c2410c"), 6.0)
-	draw_circle(RIM_BACK, RIM_PT_R, Color("c2410c"), true, -1.0, true)
+	# arka demir, file arkası
+	draw_set_transform(RIM_MID(), 0.0, Vector2(1.0, RIM_TILT))
+	draw_arc(Vector2.ZERO, RIM_RX(), PI, TAU, 40, Color("b8380c"), 5.0, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	draw_line(RIM_BACK, Vector2(BOARD_X, RIM_Y), Color("8a8f99"), 6.0)
 	draw_net_back()
 
 	# top
-	if state != State.OVER or true:
-		draw_ball(ball)
+	draw_ball(ball)
 
 	# file ön kısmı ve ön demir (topun önünde)
 	draw_net_front()
-	draw_line(RIM_FRONT, RIM_BACK, Color("ff6a1a"), 5.0)
-	draw_circle(RIM_FRONT, RIM_PT_R + 1, Color("ff6a1a"), true, -1.0, true)
+	draw_set_transform(RIM_MID(), 0.0, Vector2(1.0, RIM_TILT))
+	draw_arc(Vector2.ZERO, RIM_RX(), 0.0, PI, 40, Color("ff6a1a"), 5.0, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	if pulling and state == State.AIM:
 		draw_aim_guide()
@@ -451,6 +433,110 @@ func _draw() -> void:
 		overlay("%s kazandı!" % pname(winner), "%d - %d basket" % [baskets(0), baskets(1)], ["Rövanş", "Menü"])
 	elif paused:
 		overlay("Duraklatıldı", "", pause_items)
+
+
+const RIM_TILT := 0.2   # çember hafif yukarıdan görünür (elips)
+
+
+func RIM_MID() -> Vector2:
+	return (RIM_FRONT + RIM_BACK) / 2.0
+
+
+func RIM_RX() -> float:
+	return (RIM_BACK.x - RIM_FRONT.x) / 2.0
+
+
+const AD_TEXTS := ["BASKET", "SMAÇ", "ÜÇLÜK", "SERBEST ATIŞ", "ŞAMPİYON", "TAKIM", "RİBAUND", "ASİST"]
+
+
+func draw_arena() -> void:
+	# duvar ve tribün
+	draw_rect(Rect2(-3000, -3000, W + 6000, 3000 + 600), Color("10131f"))
+	for row in range(9):
+		var yy := 96.0 + row * 46.0
+		draw_rect(Rect2(-3000, yy, W + 6000, 46), Color(0.10 + row * 0.012, 0.11 + row * 0.012, 0.18 + row * 0.014))
+		draw_line(Vector2(-3000, yy + 45), Vector2(W + 3000, yy + 45), Color(0, 0, 0, 0.35), 2.0)
+		for k in range(-10, 70):
+			var xx := k * 24.0 + (row % 2) * 12.0
+			var shade := 0.55 - row * 0.03
+			var c: Color = [Color("c0392b"), Color("2e86de"), Color("f1c40f"), Color("ecf0f1"), Color("27ae60"), Color("e67e22")][(k * 7 + row * 5 + 100) % 6]
+			var bob := sin(Time.get_ticks_msec() * 0.004 + k * 1.7 + row) * (2.0 if scored and state == State.RESULT else 0.6)
+			draw_circle(Vector2(xx, yy + 30 + bob), 9, c.darkened(shade))
+			draw_circle(Vector2(xx, yy + 15 + bob), 6, Color(0.78, 0.6, 0.45).darkened(shade))
+	# tavandan inen ışıklar
+	for lx in [180.0, 520.0, 860.0, 1180.0]:
+		draw_colored_polygon(PackedVector2Array([Vector2(lx - 20, 92), Vector2(lx + 20, 92), Vector2(lx + 160, 600), Vector2(lx - 160, 600)]), Color(1, 1, 0.85, 0.035))
+	# dev ekran
+	var jb := Rect2(470, 104, 340, 92)
+	draw_rect(jb.grow(6), Color("05060a"))
+	draw_rect(jb, Color("0b1020"))
+	draw_string(font, Vector2(jb.position.x, jb.position.y + 34), "%s  %d" % [pname(0), baskets(0)], HORIZONTAL_ALIGNMENT_CENTER, jb.size.x / 2.0, 18, Color("ff6b6b"))
+	draw_string(font, Vector2(jb.position.x + jb.size.x / 2.0, jb.position.y + 34), "%d  %s" % [baskets(1), pname(1)], HORIZONTAL_ALIGNMENT_CENTER, jb.size.x / 2.0, 18, Color("74a9ff"))
+	var rt := "TUR %d / %d" % [mini(round_i + 1, ROUNDS), ROUNDS] if round_i < ROUNDS else "UZATMA"
+	draw_string(font, Vector2(jb.position.x, jb.position.y + 74), rt, HORIZONTAL_ALIGNMENT_CENTER, jb.size.x, 26, Color("ffd43b"))
+	draw_line(jb.position + Vector2(40, -6), jb.position + Vector2(40, -40), Color("05060a"), 4.0)
+	draw_line(jb.position + Vector2(jb.size.x - 40, -6), jb.position + Vector2(jb.size.x - 40, -40), Color("05060a"), 4.0)
+	# saha kenarı reklam panoları (LED)
+	draw_rect(Rect2(-3000, 552, W + 6000, 52), Color("05060a"))
+	for k in range(-3, 14):
+		var r := Rect2(k * 110.0 + 4.0, 556, 102, 44)
+		var cols := [Color("1f6feb"), Color("e03131"), Color("2f9e44"), Color("f08c00"), Color("7048e8")]
+		var bc: Color = cols[(k + 30) % cols.size()]
+		draw_rect(r, bc.darkened(0.35))
+		draw_string(font, Vector2(r.position.x, r.position.y + 29), AD_TEXTS[(k + 40) % AD_TEXTS.size()], HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 15, Color(1, 1, 1, 0.9))
+	# parke: arkadan öne perspektif
+	draw_colored_polygon(PackedVector2Array([Vector2(-3000, 604), Vector2(W + 3000, 604), Vector2(W + 3000, H + 400), Vector2(-3000, H + 400)]), Color("c48a4e"))
+	for k in range(-30, 80):
+		var x0 := k * 30.0
+		draw_line(Vector2(x0, 604), Vector2(x0 + (x0 - 640.0) * 0.35, H + 60), Color(0, 0, 0, 0.07), 2.0)
+	for yy in [622.0, 646.0, 676.0, 712.0]:
+		draw_line(Vector2(-3000, yy), Vector2(W + 3000, yy), Color(0, 0, 0, 0.05), 1.0)
+	# boyalı alan (dip çizgisinden serbest atış çizgisine)
+	var ft := 581.0
+	var key := PackedVector2Array([Vector2(ft + 6, 612), Vector2(1200, 612), Vector2(1232, H), Vector2(ft - 22, H)])
+	draw_colored_polygon(key, Color("1d4f91"))
+	draw_polyline(PackedVector2Array([Vector2(ft + 6, 612), Vector2(ft - 22, H)]), Color.WHITE, 4.0)
+	draw_polyline(PackedVector2Array([Vector2(ft + 6, 612), Vector2(1200, 612)]), Color(1, 1, 1, 0.8), 3.0)
+	# serbest atış yayı (perspektif elips)
+	draw_set_transform(Vector2(ft - 8, 660), 0.0, Vector2(1.0, 0.26))
+	draw_arc(Vector2.ZERO, 180, PI * 0.5, PI * 1.5, 40, Color.WHITE, 4.0, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	# üç sayı çizgisi
+	draw_set_transform(Vector2(1058, 660), 0.0, Vector2(1.0, 0.07))
+	draw_arc(Vector2.ZERO, 680, PI * 0.62, PI * 1.38, 60, Color.WHITE, 20.0, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	# dip çizgisi
+	draw_line(Vector2(1200, 612), Vector2(1240, H + 20), Color.WHITE, 5.0)
+	# parke parlaması
+	draw_colored_polygon(PackedVector2Array([Vector2(300, 604), Vector2(900, 604), Vector2(1000, H), Vector2(200, H)]), Color(1, 1, 1, 0.05))
+
+
+func draw_stanchion() -> void:
+	# taban (pedli), direk ve panyaya uzanan kol
+	var base := Rect2(1190, 560, 96, 120)
+	draw_rect(base, Color("1d4f91"))
+	draw_rect(Rect2(base.position, Vector2(base.size.x, 14)), Color("2b66b5"))
+	draw_rect(Rect2(1218, 250, 26, 320), Color("3a3f4a"))
+	draw_rect(Rect2(1218, 380, 26, 180), Color("1d4f91"))   # direk koruma pedi
+	draw_colored_polygon(PackedVector2Array([Vector2(1218, 252), Vector2(1244, 252), Vector2(BOARD_X + 34, 285), Vector2(BOARD_X + 34, 270)]), Color("4a4f5a"))
+
+
+func draw_backboard() -> void:
+	# cam panya hafif açılı görünür; ön kenarı fizikteki BOARD_X
+	var d := Vector2(40, -16)
+	var tl := Vector2(BOARD_X, BOARD_TOP)
+	var bl := Vector2(BOARD_X, BOARD_BOTTOM)
+	var face := PackedVector2Array([tl, tl + d, bl + d, bl])
+	draw_colored_polygon(face, Color(0.8, 0.9, 1.0, 0.28))
+	draw_polyline(PackedVector2Array([tl, tl + d, bl + d, bl, tl]), Color.WHITE, 4.0, true)
+	# atış karesi
+	var sq0 := Vector2(BOARD_X, RIM_Y - 64)
+	var sq := PackedVector2Array([sq0 + d * 0.25, sq0 + d * 0.75, sq0 + d * 0.75 + Vector2(0, 52), sq0 + d * 0.25 + Vector2(0, 52), sq0 + d * 0.25])
+	draw_polyline(sq, Color("e03131"), 3.0, true)
+	# şut saati
+	var sc := Rect2(BOARD_X + 6, BOARD_TOP - 40, 44, 26)
+	draw_rect(sc, Color("0a0a0a"))
+	draw_string(font, Vector2(sc.position.x, sc.position.y + 21), "24", HORIZONTAL_ALIGNMENT_CENTER, sc.size.x, 20, Color("ff3b3b"))
 
 
 func draw_player(x: float, col: Color) -> void:
@@ -481,31 +567,38 @@ func draw_ball(p: Vector2) -> void:
 	draw_texture_rect(shade_tex, Rect2(p - Vector2(BALL_R, BALL_R), Vector2(BALL_R, BALL_R) * 2.0), false, Color(1, 1, 1, 0.6))
 
 
-func net_points(f: float) -> Array:
+# file: çemberden aşağı daralan bir koni (elipsler + çapraz ipler)
+func net_ring(f: float, i: int, n: int) -> Vector2:
 	var sway := sin(Time.get_ticks_msec() * 0.03) * 6.0 * net_wobble
-	var cx := (RIM_FRONT.x + RIM_BACK.x) / 2.0 + sway * f
-	var half := lerpf((RIM_BACK.x - RIM_FRONT.x) / 2.0, 26.0, f)
-	var y := RIM_Y + f * 70.0 + net_wobble * 10.0 * f
-	return [Vector2(cx - half, y), Vector2(cx + half, y)]
+	var c := RIM_MID() + Vector2(sway * f, f * 78.0 + net_wobble * 12.0 * f)
+	var rx := RIM_RX() * lerpf(1.0, 0.55, f)
+	var a := TAU * i / n
+	return c + Vector2(cos(a) * rx, sin(a) * rx * RIM_TILT)
 
 
 func draw_net_back() -> void:
-	var col := Color(1, 1, 1, 0.35)
-	for k in range(1, 6):
-		var a: Array = net_points(k / 5.0)
-		draw_line(a[0], a[1], col, 1.2)
+	draw_net(false)
 
 
 func draw_net_front() -> void:
-	var col := Color(1, 1, 1, 0.85)
-	var prev: Array = net_points(0.0)
-	for k in range(1, 6):
-		var cur: Array = net_points(k / 5.0)
-		draw_line(prev[0], cur[1], col, 1.5)
-		draw_line(prev[1], cur[0], col, 1.5)
-		draw_line(prev[0], cur[0], col, 1.5)
-		draw_line(prev[1], cur[1], col, 1.5)
-		prev = cur
+	draw_net(true)
+
+
+func draw_net(front: bool) -> void:
+	var n := 16
+	var col := Color(1, 1, 1, 0.9) if front else Color(1, 1, 1, 0.35)
+	var levels := 5
+	for i in range(n):
+		var a := TAU * i / n
+		var is_front := sin(a) > 0.0
+		if is_front != front:
+			continue
+		for k in range(levels):
+			var f0 := float(k) / levels
+			var f1 := float(k + 1) / levels
+			# çapraz ilmek: bir sonraki ipin bir alt halkasına
+			draw_line(net_ring(f0, i, n), net_ring(f1, i + 1, n), col, 1.4, true)
+			draw_line(net_ring(f0, i + 1, n), net_ring(f1, i, n), col, 1.4, true)
 
 
 # Çekerken: lastik çizgisi, güç çubuğu ve topun yolunun ilk kısmı

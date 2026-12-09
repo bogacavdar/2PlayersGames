@@ -60,9 +60,12 @@ jobs:
       - name: Bilardo yapay zeka testi
         run: timeout 900 godot --headless res://testler/test_bilardo_ai.tscn 2>&1 | tee bilardo_yz.log || true
 
+      - name: Tetris testi
+        run: timeout 900 godot --headless res://testler/test_tetris.tscn 2>&1 | tee tetris.log || true
+
       - name: Hataları kontrol et
         run: |
-          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|TEST HATASI|Invalid call|Invalid access|Invalid get|Invalid set" import.log menu.log test.log hokey.log penalti.log basket.log bowling.log bilardo_yz.log; then
+          if grep -E "SCRIPT ERROR|Parse Error|Failed to load script|TEST HATASI|Invalid call|Invalid access|Invalid get|Invalid set" import.log menu.log test.log hokey.log penalti.log basket.log bowling.log bilardo_yz.log tetris.log; then
             echo "Kodda hata bulundu"; exit 1
           fi
           grep -q "TEST TAMAM" test.log || { echo "Bilardo testi tamamlanmadı"; exit 1; }
@@ -71,6 +74,7 @@ jobs:
           grep -q "BASKET TEST TAMAM" basket.log || { echo "Basket testi tamamlanmadı"; exit 1; }
           grep -q "BOWLING TEST TAMAM" bowling.log || { echo "Bowling testi tamamlanmadı"; exit 1; }
           grep -q "BILARDO YZ TEST TAMAM" bilardo_yz.log || { echo "Bilardo yapay zeka testi tamamlanmadı"; exit 1; }
+          grep -q "TETRIS TEST TAMAM" tetris.log || { echo "Tetris testi tamamlanmadı"; exit 1; }
 
       - name: Android APK derle
         run: |
